@@ -46,7 +46,7 @@ from .core.tools import (
 )
 
 PLUGIN_NAME = "astrbot_plugin_proactive_mind"
-PLUGIN_VERSION = "0.6.2"
+PLUGIN_VERSION = "0.6.3"
 
 _BV_RE = links.BV_RE
 
@@ -267,6 +267,39 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
             self.log.warning(f"[proactive_mind] 已清掉队列里积压的 {dropped} 条唤醒事件")
         return dropped
 
+    # ------------------------------------------------------------------
+    # 会话白名单：只服务指定会话，避免在群/别人私聊里主动开口
+    # ------------------------------------------------------------------
+    def serve_sessions(self) -> list[str]:
+        """配置里的服务会话列表（空 = 不限制）。"""
+        raw = self.settings.serve_sessions
+        if isinstance(raw, str):
+            items = raw.replace("，", ",").splitlines()
+        else:
+            items = list(raw or [])
+        result: list[str] = []
+        for piece in items:
+            for part in str(piece).replace("，", ",").split(","):
+                value = part.strip()
+                if value and value not in result:
+                    result.append(value)
+        return result
+
+    def is_served(self, umo: str) -> bool:
+        """这个会话是否允许主动心智介入（列表为空 → 不限制）。"""
+        allow = self.serve_sessions()
+        if not allow:
+            return True
+        return str(umo or "") in allow
+
+    def _session_error(self, umo: str) -> dict[str, Any] | None:
+        """校验会话：空 → 报错；不在白名单 → 报错。返回 None 表示可用。"""
+        if not str(umo or "").strip():
+            return {"ok": False, "error": "未指定会话（umo），已拒绝回退到其他会话"}
+        if not self.is_served(umo):
+            return {"ok": False, "error": f"会话不在服务白名单内：{umo}"}
+        return None
+
     def _auto_start_hobby(self) -> None:
         """给已有活动的会话补一个爱好节奏起点（没有就按默认间隔排）。"""
         if not self.settings.hobby_auto_start:
@@ -274,6 +307,9 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
         now = timeutil.now(self.scheduler.tz)
         for umo, session in (self.store.all_sessions() or {}).items():
             if not isinstance(session, dict):
+                continue
+            if not self.is_served(umo):
+                self.log.info(f"[proactive_mind] 跳过非服务会话的爱好起点：{umo}")
                 continue
             jobs = jobs_mod.ensure_jobs(self.store.session(umo))
             hobby = jobs.get("hobby") or {}
@@ -360,6 +396,10 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
 
     async def schedule_explicit(self, umo: str, when, note: str = "", *, created_by: str = "pmind_wake"):
         """主 Agent 通过工具安排临时作业。"""
+        guard = self._session_error(umo)
+        if guard is not None:
+            self.log.info(f"[proactive_mind] 拒绝安排临时作业：{guard['error']}")
+            return None
         if not await self.ensure_initialized() or self.engine is None:
             return None
         return self.engine.add_temp(
@@ -801,6 +841,9 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
             await self._save_state()
             return
 
+        if not self.is_served(umo):
+            # 群聊 / 非白名单会话：完全不介入（不记节奏、不排作业、不唤醒）
+            return
         now = timeutil.now(self.scheduler.tz)
         session = self.store.session(umo)
         session["platform"] = platform_name or session.get("platform")
@@ -904,6 +947,9 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
     async def _on_wake(
         self, umo: str, kind: str, temp_id: str | None, *, force: bool = False
     ) -> None:
+        if not self.is_served(umo):
+            self.log.info(f"[proactive_mind] 忽略非服务会话的唤醒：{umo}／{kind}")
+            return
         if not await self.ensure_initialized():
             return
         # 对话 / 临时 / 爱好：可交给主 Agent 走完整管线（含工具循环、人格、记忆、正则）
@@ -1109,6 +1155,9 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
 
         主 Agent 走完整 agent 管线：人格、LivingMemory 记忆召回、工具循环、正则分段。
         """
+        if not self.is_served(umo):
+            self.log.info(f"[proactive_mind] 跳过投递：会话不在白名单 {umo}")
+            return True
         session = self.store.session(umo)
         jobs = jobs_mod.ensure_jobs(session)
         topic = ""
@@ -1310,6 +1359,9 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
     async def set_job_time(
         self, umo: str, kind: str, when: str, *, intent: str | None = None
     ) -> dict[str, Any]:
+        guard = self._session_error(umo)
+        if guard is not None:
+            return guard
         if not await self.ensure_initialized() or self.engine is None:
             return {"ok": False, "error": "not_ready"}
         tz = self.scheduler.tz
@@ -1351,6 +1403,9 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
 
     async def set_temp_time(self, umo: str, temp_id: str, when: str) -> dict[str, Any]:
         """改某一条临时提醒的时间（每条 temp 各有一份时间）。"""
+        guard = self._session_error(umo)
+        if guard is not None:
+            return guard
         if not await self.ensure_initialized():
             return {"ok": False, "error": "not_ready"}
         tz = self.scheduler.tz
@@ -1420,9 +1475,9 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
         """给 pmind_status 工具用：把当前作业状态写成一段人话。"""
         if not await self.ensure_initialized():
             return {"ok": False, "error": "插件未就绪"}
-        umo = umo or next(iter(self.store.all_sessions() or {}), "")
-        if not umo:
-            return {"ok": False, "error": "还没有会话"}
+        guard = self._session_error(umo)
+        if guard is not None:
+            return guard
         session = self.store.session(umo)
         jobs = jobs_mod.ensure_jobs(session)
         wanted = [kind] if kind in {"dialogue", "hobby"} else list(jobs_mod.KINDS)
@@ -1465,9 +1520,10 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
             return {"ok": False, "error": "插件未就绪"}
         if kind not in {jobs_mod.KIND_DIALOGUE, jobs_mod.KIND_HOBBY}:
             return {"ok": False, "error": "kind 只能是 dialogue/hobby"}
-        umo = umo or umo_override or next(iter(self.store.all_sessions() or {}), "")
-        if not umo:
-            return {"ok": False, "error": "还没有会话"}
+        umo = umo or umo_override
+        guard = self._session_error(umo)
+        if guard is not None:
+            return guard
         session = self.store.session(umo)
         jobs = jobs_mod.ensure_jobs(session)
         if jobs[kind].get("cancelled"):
@@ -1500,9 +1556,9 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
             return {"ok": False, "error": "插件未就绪", "text": "error: 插件未就绪"}
         if kind not in {jobs_mod.KIND_DIALOGUE, jobs_mod.KIND_HOBBY}:
             return {"ok": False, "error": "kind 只能是 dialogue/hobby", "text": "error: kind 只能是 dialogue/hobby"}
-        umo = umo or next(iter(self.store.all_sessions() or {}), "")
-        if not umo:
-            return {"ok": False, "error": "还没有会话", "text": "error: 还没有会话"}
+        guard = self._session_error(umo)
+        if guard is not None:
+            return {**guard, "text": f"error: {guard['error']}"}
         session = self.store.session(umo)
         jobs = jobs_mod.ensure_jobs(session)
         if jobs[kind].get("cancelled"):
@@ -1595,6 +1651,9 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
 
     async def resume_job(self, umo: str, kind: str) -> dict[str, Any]:
         """重新启用被终止的作业（对话按用户消息节奏，爱好按爱好区间随机排一次）。"""
+        guard = self._session_error(umo)
+        if guard is not None:
+            return guard
         if not await self.ensure_initialized() or self.engine is None:
             return {"ok": False, "error": "not_ready"}
         if kind not in {jobs_mod.KIND_DIALOGUE, jobs_mod.KIND_HOBBY}:

@@ -84,6 +84,8 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     "bili_auth_enable": True,
     "bili_auth_interval_hours": 12,
     "bili_auth_alert": True,
+    # 只服务这些会话（umo，多行/逗号分隔）；留空 = 不限制
+    "serve_sessions": [],
     # 跨插件副作用开关（默认全关，改别人插件的东西必须用户显式打开）
     "bili_sync_video_plugin": False,
     "lm_patch_enabled": False,
@@ -684,6 +686,27 @@ class Settings:
     @property
     def bili_auth_interval_hours(self) -> int:
         return as_int(self.raw("mind", "bili_auth_interval_hours"), 12, 1, 168)
+
+    @property
+    def serve_sessions(self) -> list[str]:
+        """只服务这些会话（umo）；空列表 = 不限制（所有会话都介入）。"""
+        raw = self.raw("mind", "serve_sessions")
+        if raw is None:
+            return []
+        if isinstance(raw, str):
+            pieces = raw.replace("，", ",").replace(",", "\n").splitlines()
+        elif isinstance(raw, (list, tuple)):
+            pieces = []
+            for item in raw:
+                pieces.extend(str(item).replace("，", ",").split(","))
+        else:
+            pieces = [str(raw)]
+        out: list[str] = []
+        for piece in pieces:
+            value = str(piece).strip()
+            if value and value not in out:
+                out.append(value)
+        return out
 
     @property
     def bili_sync_video_plugin(self) -> bool:

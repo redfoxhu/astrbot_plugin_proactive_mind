@@ -35,7 +35,11 @@ _KIND_DESC = "目标节奏：dialogue=对话节奏（只会有一个，覆盖旧
 
 
 def _umo_of(context: Any) -> str:
-    """从工具上下文里取会话 umo（拿不到就返回空串，由插件回退到第一个会话）。"""
+    """从工具上下文里取会话 umo。
+
+    拿不到就返回空串——插件侧会直接报错（不再回退到"第一个会话"，
+    否则多会话场景下会操作/唤醒到别人的聊天）。
+    """
     try:
         event = getattr(getattr(context, "context", None), "event", None)
         return str(getattr(event, "unified_msg_origin", "") or "")

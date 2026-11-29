@@ -3,7 +3,7 @@
 让 AstrBot 的机器人**自己决定**要不要主动、什么时候再醒、醒了之后干什么、要不要说话。
 v0.5 起按 **对话 / 爱好 / 临时** 三类作业管理节奏，一轮决策只在**同一个上下文**里注入一次人格、一次流水。
 
-- 插件名：`astrbot_plugin_proactive_mind`　版本：`0.6.2`
+- 插件名：`astrbot_plugin_proactive_mind`　版本：`0.6.3`
 - 适配：AstrBot `>= 4.24.0, < 5`（4.29.4 实机验证）
 - 依赖：无第三方包
 
@@ -142,6 +142,12 @@ python -m compileall -q .
 
 ## 更新日志
 
+### 0.6.3
+
+- 新增 `mind.serve_sessions`：只服务指定会话；未列出的群聊/私聊不排作业、不唤醒、不主动说话。
+- 去掉“拿不到 umo 就回退到第一个会话”的逻辑，面板与工具改为显式报错。
+- README 增加多会话安全边界与 LivingMemory 记忆隔离说明。
+
 ### 0.6.2
 
 - 市场审核整改：`core/*` 日志统一 `from astrbot.api import logger`，移除内置 `logging` 用法。
@@ -198,3 +204,12 @@ python -m compileall -q .
 - 顶部三块（全局节奏 / 提示词 / 出站文本处理）并排等高布局，窄屏单列。
 - 会话卡显示下次话题、保底标记；轨迹区分 `reply_marker` / `reply_marker_think` / `random_fallback`。
 - "疑似复读"不再把"记录模式"这类结构套话当成复读。
+
+## 多会话（群聊 / 其他私聊）安全边界
+
+- `mind.serve_sessions`：只服务这里列出的会话（umo，多行或用逗号分隔）。
+  留空 = 不限制。填了之后，**未列出的会话不会排作业、不会被唤醒、也不会主动说话**；
+  面板/工具调用若拿不到 umo 会直接报错，不再回退到“第一个会话”。
+- 记忆隔离（LivingMemory，属第三方插件配置）：若要连群聊记忆都分开，把群的 umo 填进
+  `filtering_settings.isolated_sessions`（逗号或换行分隔）；或整体改
+  `filtering_settings.memory_scope_mode = "session"`（私聊之间也互不可见）。

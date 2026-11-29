@@ -533,6 +533,12 @@
         "hint": "默认关闭。打开后插件加载时会改 astrbot_plugin_livingmemory 的 core/utils/formatting.py，给记忆时间补上“N 天前”；补丁幂等，备份写在本插件 data/plugin_data 目录下，可用命令行 --revert 还原。",
         "type": "bool",
         "default": false
+      },
+      "serve_sessions": {
+        "description": "只服务这些会话（umo，多行）",
+        "hint": "填平台会话标识，例如 蓝色妖鲸AB:FriendMessage:1031998556。留空 = 不限制（所有会话都介入）。填了以后，群聊/其他私聊不会排作业、不会被唤醒、也不会主动说话；面板按钮若不带 umo 会直接报错而不是回退到别的会话。",
+        "type": "text",
+        "default": ""
       }
     }
   },

@@ -977,6 +977,29 @@ class ScheduleToolTests(unittest.TestCase):
         self.assertIn("intent=intent or summary or None", src)
 
 
+class ServeSessionsTests(unittest.TestCase):
+    """会话白名单：只服务指定会话，空 umo 不再回退到别的会话。"""
+
+    def test_default_is_unrestricted(self) -> None:
+        self.assertEqual(make_settings().serve_sessions, [])
+
+    def test_parse_multiline_and_comma(self) -> None:
+        s = make_settings(**{"mind.serve_sessions": "a:1\nb:2，c:3, d:4"})
+        self.assertEqual(s.serve_sessions, ["a:1", "b:2", "c:3", "d:4"])
+
+    def test_plugin_has_allowlist_helpers(self) -> None:
+        src = (PLUGIN_ROOT / "main.py").read_text(encoding="utf-8")
+        self.assertIn("def is_served(self, umo: str) -> bool:", src)
+        self.assertIn("def _session_error(self, umo: str)", src)
+        # 不许再回退到“第一个会话”
+        self.assertNotIn("next(iter(self.store.all_sessions()", src)
+
+    def test_guards_present(self) -> None:
+        src = (PLUGIN_ROOT / "main.py").read_text(encoding="utf-8")
+        self.assertIn("if not self.is_served(umo):", src)
+        self.assertIn("_session_error(umo)", src)
+
+
 class AggregateSettingTests(unittest.TestCase):
     """连发聚合：文字/图片双窗口 + 上限，取代旧的 debounce_seconds。"""
 
