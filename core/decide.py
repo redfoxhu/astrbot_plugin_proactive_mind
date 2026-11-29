@@ -14,13 +14,14 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from datetime import datetime, timedelta
 from typing import Any
 
 from . import context as ctx
 from . import delivery, echo, flow as flow_mod, jobs as jobs_mod, llm, memory, memorydb
-from . import timeutil, toolbox
+from . import timeutil, toolbox, links
 from .persona import PersonaResolver
 
 LOGGER_NAME = "astrbot"
@@ -477,30 +478,35 @@ class DecisionEngine:
                     trace["warnings"].append(f"落库失败({key}): {value.get('error')}")
 
         # —— 记忆 ——
-        # 只有爱好周期**必须**写（本轮总结 + 下轮计划）；
-        # 对话/临时周期不自动写：由她自己决定要不要调 memorize_long_term_memory 工具。
+        # 一律"她自己决定"：只有本轮真的产出了 memory_text（她觉得值得记）才写；
+        # 爱好轮不再强制写，也不再拿 fallback_text 凑一条。
         memory_result: dict[str, Any] = {}
         hobby_summary = ""
         if kind == jobs_mod.KIND_HOBBY:
-            hobby_summary = memory_text or memory.fallback_text(
-                kind=kind, thought=thought, intent=intent, steps=trace["steps"], message=message or None
-            )
-            memory_result = await memory.write_memory(
-                self.context,
-                settings,
-                umo=umo,
-                content=hobby_summary,
-                topics=[
-                    "proactive_mind",
-                    f"trigger:{kind}",
-                    settings.hobby_memory_tag,
-                ],
-                reason=reason,
-                importance=settings.hobby_importance,
-                log=log,
-                event=toolbox.make_event(self.context, umo, admin=self.settings.synthetic_admin),
-                data_dir=self.data_dir,
-            )
+            hobby_summary = str(memory_text or "").strip()
+            if hobby_summary and settings.write_memory:
+                memory_result = await memory.write_memory(
+                    self.context,
+                    settings,
+                    umo=umo,
+                    content=hobby_summary,
+                    topics=[
+                        "proactive_mind",
+                        f"trigger:{kind}",
+                        settings.hobby_memory_tag,
+                    ],
+                    reason=reason,
+                    importance=settings.hobby_importance,
+                    log=log,
+                    event=toolbox.make_event(
+                        self.context, umo, admin=self.settings.synthetic_admin
+                    ),
+                    data_dir=self.data_dir,
+                )
+            elif hobby_summary:
+                memory_result = {"skipped": True, "reason": "write_memory_disabled"}
+            else:
+                memory_result = {"skipped": True, "reason": "nothing_worth_remembering"}
         else:
             used_tool = any(
                 record.get("tool") == settings.memory_tool_name and record.get("ok")
@@ -597,6 +603,26 @@ class DecisionEngine:
             return False
         return (not replied) and count > cap
 
+    def _avoid_collision(self, jobs, kind: str, target, trace):
+        """爱好轮和对话节奏撞车（同/近一分钟）时，只把"正在排的这条"往后推 5 分钟。
+
+        其它一律不动：话题、计划、目标视频、来源标记都保持原样。
+        """
+        other_kind = (
+            jobs_mod.KIND_DIALOGUE if kind == jobs_mod.KIND_HOBBY else jobs_mod.KIND_HOBBY
+        )
+        other_when = timeutil.from_iso((jobs.get(other_kind) or {}).get("next_at"))
+        if other_when is None or target is None:
+            return target
+        gap = abs((target - other_when).total_seconds())
+        if gap > 120:
+            return target
+        shifted = target + timedelta(minutes=5)
+        trace["collision_shift_minutes"] = 5
+        trace["collision_with"] = other_kind
+        trace["collision_other_at"] = timeutil.iso(other_when)
+        return shifted
+
     def _schedule_dialogue(
         self,
         umo: str,
@@ -613,6 +639,7 @@ class DecisionEngine:
         jobs = jobs_mod.ensure_jobs(session)
         if jobs["dialogue"].get("cancelled") and not bypass_limit:
             trace["schedule_blocked"] = "dialogue_cancelled"
+            trace["next_from"] = "cancelled"
             return None
         parsed = timeutil.parse_wake_time(raw_when, reference=now, tz=self.tz())
         if keep_if_later and parsed is not None and parsed > now:
@@ -675,6 +702,7 @@ class DecisionEngine:
                 session["last_error"] = "consecutive_limit_reached"
                 trace["schedule_blocked"] = "consecutive_limit_reached"
                 return None
+        target = self._avoid_collision(jobs, jobs_mod.KIND_DIALOGUE, target, trace)
         try:
             actual = self.scheduler.set_wake(umo, target, kind=jobs_mod.KIND_DIALOGUE)
         except Exception as exc:  # pragma: no cover
@@ -691,6 +719,47 @@ class DecisionEngine:
         session["last_error"] = None
         trace["next_wake_at"] = session["next_wake_at"]
         return actual
+
+    def _merge_dialogue_topic(
+        self,
+        jobs,
+        marker_topic: str,
+        now,
+        *,
+        hobby_when=None,
+        umo: str = "",
+        session: dict | None = None,
+    ) -> str:
+        """把爱好轮"下次要做的事"并进对话节奏；时间取两者更早的（永不推迟对话）。"""
+        dialogue = jobs["dialogue"]
+        text = str(marker_topic or "").strip()
+        if text:
+            current = str(dialogue.get("topic") or "").strip()
+            piece = text
+            if current:
+                merged = current if text in current else f"{current}｜{piece}"
+            else:
+                merged = piece
+            dialogue["topic"] = merged[:120]
+            dialogue["topic_at"] = timeutil.iso(now)
+            dialogue["topic_from"] = "hobby_marker"
+
+        # B 方案：对话时间只许提前，不许推后
+        if hobby_when is not None and self.settings.merge_hobby_time_into_dialogue:
+            current_dt = timeutil.from_iso(dialogue.get("next_at"))
+            candidate = hobby_when
+            if candidate is not None and candidate > now:
+                if current_dt is None or candidate < current_dt:
+                    try:
+                        actual = self.scheduler.set_wake(umo, candidate, kind=jobs_mod.KIND_DIALOGUE)
+                    except Exception as exc:  # pragma: no cover
+                        self.log.warning(f"[proactive_mind] 对话时间提前失败 {umo}: {exc}")
+                    else:
+                        dialogue["next_at"] = timeutil.iso(actual)
+                        dialogue["time_from"] = "hobby_marker"
+                        if session is not None:
+                            session["next_wake_at"] = timeutil.iso(actual)
+        return str(dialogue.get("topic") or "")
 
     def _schedule_hobby(
         self,
@@ -709,6 +778,7 @@ class DecisionEngine:
         jobs = jobs_mod.ensure_jobs(session)
         if jobs["hobby"].get("cancelled") and not bypass_limit:
             trace["schedule_blocked"] = "hobby_cancelled"
+            trace["next_from"] = "cancelled"
             return None
         parsed = timeutil.parse_wake_time(raw_when, reference=now, tz=self.tz())
         if parsed is None:
@@ -751,6 +821,7 @@ class DecisionEngine:
                 session["last_error"] = "consecutive_limit_reached"
                 trace["schedule_blocked"] = "consecutive_limit_reached"
                 return None
+        target = self._avoid_collision(jobs, jobs_mod.KIND_HOBBY, target, trace)
         try:
             actual = self.scheduler.set_wake(umo, target, kind=jobs_mod.KIND_HOBBY)
         except Exception as exc:  # pragma: no cover
@@ -759,6 +830,16 @@ class DecisionEngine:
         jobs["hobby"]["next_at"] = timeutil.iso(actual)
         jobs["hobby"]["intent"] = (intent or "")[:600] or jobs["hobby"].get("intent")
         jobs["hobby"]["intent_at"] = timeutil.iso(now)
+        if intent:
+            jobs["hobby"]["intent_from"] = "tool"
+            # 计划里写了 BV/分P 就以计划为准，覆盖面板/旧设置的目标视频
+            bv = links.extract_bv(intent)
+            part = links.extract_page_hint(intent)
+            if bv:
+                jobs["hobby"]["watch_url"] = links.compose(bv, part)
+                jobs["hobby"]["watch_part"] = part or None
+                jobs["hobby"]["watch_from"] = "plan"
+                trace["watch_url"] = jobs["hobby"]["watch_url"]
         jobs["hobby"]["memory_id"] = memory_id or jobs["hobby"].get("memory_id")
         # 注意：这里是"排程"，不动 runs（runs 只在真正到期执行时 +1）
         jobs["hobby"]["scheduled"] = int(jobs["hobby"].get("scheduled") or 0) + 1
@@ -955,6 +1036,68 @@ class DecisionEngine:
         if hint.lower() in {"none", "null", "off", "false", "no", "不", "别"}:
             hint = ""
 
+        if kind == jobs_mod.KIND_HOBBY:
+            # 分工：
+            #   下一轮爱好（时间/做什么/看哪个BV）→ 由 pmind_schedule 工具落定，
+            #      这里读 jobs["hobby"]["next_at"] 与 intent，不再被标记改写；
+            #   结尾 [[pmind_next:时间|要做什么]] → 只更新「对话 job」，且只提前不推后。
+            session["hobby_pending_at"] = None
+            tool_next_at = jobs["hobby"].get("next_at")
+            tool_intent = str(jobs["hobby"].get("intent") or "").strip()
+            trace["next_from"] = "tool" if tool_next_at else "random_fallback"
+            trace["marker_from_think"] = bool(marker_from_think)
+
+            # 标记 → 对话：话题并进去 + 时间只许提前
+            dialogue_when = None
+            if hint:
+                with contextlib.suppress(Exception):
+                    dialogue_when = timeutil.parse_wake_time(hint, reference=now, tz=tz)
+            if marker_topic or dialogue_when is not None:
+                merged = self._merge_dialogue_topic(
+                    jobs,
+                    marker_topic or "",
+                    now,
+                    hobby_when=dialogue_when,
+                    umo=umo,
+                    session=session,
+                )
+                if merged:
+                    trace["dialogue_topic"] = merged
+                    trace["dialogue_topic_from"] = jobs["dialogue"].get("topic_from")
+                trace["dialogue_next"] = jobs["dialogue"].get("next_at")
+                if dialogue_when is not None:
+                    trace["dialogue_next_from"] = "hobby_marker"
+
+            # 爱好：工具有时间就按工具；没有就在爱好区间里随机（节奏不能断）
+            hobby_target = self._schedule_hobby(
+                umo,
+                tool_next_at,
+                trace,
+                now=now,
+                intent=tool_intent or None,
+                bypass_limit=bypass_limit,
+            )
+            prev_from = jobs["hobby"].get("intent_from")
+            if prev_from:
+                jobs["hobby"]["intent_from"] = prev_from
+            trace["hobby_next_at"] = jobs["hobby"].get("next_at")
+            trace["hobby_next_from"] = trace["next_from"]
+            trace["reason"] = note or "主 Agent 爱好轮结束记账"
+            trace["finished_at"] = timeutil.now_iso(tz)
+            self.store.add_trace(trace)
+            self.store.set(
+                umo, last_decision_at=trace["finished_at"], last_trace_id=trace["trace_id"]
+            )
+            try:
+                await self.store.save()
+            except Exception as exc:  # pragma: no cover
+                self.log.error(f"[proactive_mind] 爱好轮记账落盘失败: {exc}")
+            self.log.info(
+                f"[proactive_mind] 主 Agent 爱好轮记账完成 {umo}"
+                f"（next_from={trace.get('next_from')}，下次 {trace.get('next_wake_at')}）"
+            )
+            return trace
+
         tool_next = self._dialogue_set_by_tool(session, jobs)
         if hint:
             trace["next_from"] = "reply_marker_think" if marker_from_think else "reply_marker"
@@ -978,10 +1121,13 @@ class DecisionEngine:
         if marker_topic:
             jobs["dialogue"]["topic"] = marker_topic[:120]
             jobs["dialogue"]["topic_at"] = timeutil.iso(now)
+            jobs["dialogue"]["topic_from"] = "marker"
             trace["topic"] = marker_topic[:120]
+            trace["topic_from"] = "marker"
         else:
             jobs["dialogue"]["topic"] = None
             jobs["dialogue"]["topic_at"] = None
+            jobs["dialogue"]["topic_from"] = None
 
         trace["reason"] = note or "主 Agent 到点发言后记账"
         trace["finished_at"] = timeutil.now_iso(tz)

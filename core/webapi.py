@@ -6,13 +6,17 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import difflib
 import logging
+import time
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from . import flow as flow_mod
 from . import jobs as jobs_mod
+from . import links
 from . import llm, timeutil, toolbox
 from .settings import DEFAULTS
 
@@ -47,9 +51,11 @@ CONFIG_PATCH_WHITELIST = {
     "limit.count_only_when_message_sent",
     "mind.dialogue_execute",
     "mind.temp_execute",
+    "mind.hobby_execute",
     "mind.output_hint",
     "mind.synthetic_admin",
     "mind.wake_hint",
+    "mind.hobby_hint",
     "mind.single_request",
     "mind.max_tool_calls",
     "mind.catalog_max_entries",
@@ -188,6 +194,30 @@ class PageApi:
         )
         return ok(result) if result.get("ok") else fail(str(result.get("error")))
 
+    async def post_hobby_watch(self) -> dict[str, Any]:
+        """面板设置爱好轮的目标视频：链接（可短链）+ 第几个P。"""
+        params = await _read_payload()
+        umo = str(params.get("umo") or "").strip()
+        raw_url = str(params.get("url") or params.get("watch_url") or "").strip()
+        part_raw = str(params.get("part") or "").strip()
+        if not umo:
+            return fail("缺少 umo")
+        part = 0
+        if part_raw:
+            try:
+                part = max(0, min(999, int(part_raw)))
+            except ValueError:
+                return fail("分P 要是数字")
+        url, part_out, note = await self.plugin.prepare_watch_url(raw_url, part)
+        session = self.plugin.store.session(umo)
+        jobs = jobs_mod.ensure_jobs(session)
+        jobs["hobby"]["watch_url"] = url or None
+        jobs["hobby"]["watch_part"] = part_out or None
+        jobs["hobby"]["watch_at"] = timeutil.now_iso() if url else None
+        jobs["hobby"]["watch_from"] = "panel" if url else None
+        await self.plugin.store.save()
+        return ok({"umo": umo, "watch_url": url, "part": part_out, "note": note})
+
     async def post_hobby_intent(self) -> dict[str, Any]:
         params = await _read_payload()
         umo = str(params.get("umo") or "").strip()
@@ -198,6 +228,15 @@ class PageApi:
         jobs = jobs_mod.ensure_jobs(session)
         jobs["hobby"]["intent"] = intent[:600] or None
         jobs["hobby"]["intent_at"] = timeutil.now_iso()
+        jobs["hobby"]["intent_from"] = "panel" if intent else None
+        if intent:
+            bv = links.extract_bv(intent)
+            part = links.extract_page_hint(intent)
+            if bv:
+                jobs["hobby"]["watch_url"] = links.compose(bv, part)
+                jobs["hobby"]["watch_part"] = part or None
+                jobs["hobby"]["watch_at"] = timeutil.now_iso()
+                jobs["hobby"]["watch_from"] = "plan"
         await self.plugin.store.save()
         return ok({"umo": umo, "intent": jobs["hobby"]["intent"]})
 
@@ -242,13 +281,83 @@ class PageApi:
         params = await _read_payload()
         umo = str(params.get("umo") or "").strip()
         kind = str(params.get("kind") or "all").strip().lower()
+        once = bool(params.get("once"))
         if not umo:
             return fail("缺少 umo")
         target = None if kind in {"all", ""} else kind
         if target is not None and target not in jobs_mod.KINDS:
             return fail("kind 只能是 dialogue/hobby/temp/all")
-        await self.plugin.cancel_job(umo, target)
-        return ok({"umo": umo, "cancelled": kind or "all"})
+        await self.plugin.cancel_job(umo, target, once=once)
+        return ok({"umo": umo, "cancelled": kind or "all", "once": once})
+
+    async def post_resume(self) -> dict[str, Any]:
+        """重新启用被终止的作业。"""
+        params = await _read_payload()
+        umo = str(params.get("umo") or "").strip()
+        kind = str(params.get("kind") or jobs_mod.KIND_DIALOGUE).strip().lower()
+        if not umo:
+            return fail("缺少 umo")
+        if kind not in {jobs_mod.KIND_DIALOGUE, jobs_mod.KIND_HOBBY}:
+            return fail("kind 只能是 dialogue/hobby")
+        result = await self.plugin.resume_job(umo, kind)
+        return ok(result) if result.get("ok") else fail(str(result.get("error")))
+
+    async def post_dialogue_topic(self) -> dict[str, Any]:
+        """面板直接改写对话的『下次话题』（来源记为 panel）。"""
+        params = await _read_payload()
+        umo = str(params.get("umo") or "").strip()
+        topic = str(params.get("topic") or "").strip()
+        if not umo:
+            return fail("缺少 umo")
+        store = self.plugin.store
+        session = store.session(umo)
+        jobs = jobs_mod.ensure_jobs(session)
+        jobs["dialogue"]["topic"] = topic[:120] or None
+        jobs["dialogue"]["topic_at"] = timeutil.now_iso() if topic else None
+        jobs["dialogue"]["topic_from"] = "panel" if topic else None
+        await store.save()
+        return ok({"umo": umo, "topic": jobs["dialogue"]["topic"]})
+
+    async def post_bili_parse(self) -> dict[str, Any]:
+        """干跑：只看粘贴内容能解析出哪些字段（不写配置、不联网）。"""
+        from . import bili_auth
+
+        params = await _read_payload()
+        raw = str(params.get("cookie") or params.get("raw") or "")
+        report = bili_auth.parse_report(raw)
+        return ok(report)
+
+    async def post_bili_cookies(self) -> dict[str, Any]:
+        """面板保存 B 站 cookie：可整条粘贴，也可逐字段填。"""
+        from . import bili_auth
+
+        params = await _read_payload()
+        pasted = str(params.get("cookie") or params.get("raw") or "").strip()
+        values: dict[str, str] = {}
+        if pasted:
+            values.update(bili_auth.parse_cookie_string(pasted))
+        for name in bili_auth.FIELDS:
+            value = str(params.get(name) or "").strip()
+            if value:
+                values[name] = value
+        if not values:
+            return fail("没有可写入的字段（粘贴整条 Cookie 或逐项填写）")
+        saved = bili_auth.write_fields(values)
+        status = await self.plugin._bili_auth_tick()  # noqa: SLF001
+        return ok(
+            {
+                "saved": saved,
+                "written": {name: bili_auth.mask(val) for name, val in values.items()},
+                "status": status,
+            }
+        )
+
+    async def post_bili_check(self) -> dict[str, Any]:
+        """手动触发一次 B 站登录检查/续期。"""
+        if getattr(self.plugin, "engine", None) is None:
+            return fail("插件尚未就绪", code="not_ready")
+        status = await self.plugin._bili_auth_tick()  # noqa: SLF001
+        return ok(status)
 
     async def post_run_now(self) -> dict[str, Any]:
         params = await _read_payload()
@@ -260,8 +369,14 @@ class PageApi:
             return fail("kind 只能是 dialogue/hobby/temp")
         if getattr(self.plugin, "engine", None) is None:
             return fail("插件尚未就绪", code="not_ready")
+        # "提前触发"= 把下次时间改到现在，之后完全按到点流程走（不绕过去重/幂等闸门）
+        if kind in {jobs_mod.KIND_DIALOGUE, jobs_mod.KIND_HOBBY}:
+            result = await self.plugin.advance_job(umo, kind)
+            if not result.get("ok"):
+                return fail(str(result.get("error") or "提前触发失败"))
+            return ok(result)
         asyncio.create_task(
-            self.plugin.run_cycle(umo, kind=kind, trigger="page", bypass_limit=True)
+            self.plugin._on_wake(umo, kind, None)  # noqa: SLF001 - 临时提醒仍然直接触发
         )
         return ok({"umo": umo, "kind": kind, "started": True})
 
@@ -425,6 +540,7 @@ class PageApi:
                         **job_view(dialogue, jobs_mod.KIND_DIALOGUE),
                         "topic": dialogue.get("topic"),
                         "topic_at": dialogue.get("topic_at"),
+                        "topic_from": dialogue.get("topic_from"),
                         "provisional": bool(dialogue.get("provisional")),
                         "last_spoke_at": dialogue.get("last_spoke_at"),
                     },
@@ -432,6 +548,10 @@ class PageApi:
                         **job_view(hobby, jobs_mod.KIND_HOBBY),
                         "intent": hobby.get("intent"),
                         "intent_at": hobby.get("intent_at"),
+                        "intent_from": hobby.get("intent_from"),
+                        "watch_url": hobby.get("watch_url"),
+                        "watch_part": hobby.get("watch_part"),
+                        "watch_from": hobby.get("watch_from"),
                         "runs": int(hobby.get("runs") or 0),
                         "scheduled": int(hobby.get("scheduled") or 0),
                     },
@@ -457,6 +577,11 @@ class PageApi:
                     },
                     "last_dialogue": await self._last_conversation_line(umo),
                     "last_echo": session.get("last_echo") or {},
+                    "hobby_last": self._hobby_last_view(store),
+                    "hobby_memories": await self._hobby_memory_view(settings),
+                    "workspace": self._workspace_view(umo),
+                    "bili_auth": self.plugin.bili_status(),
+                    "bili_cookies": self._bili_cookie_view(),
                 }
             )
 
@@ -504,10 +629,12 @@ class PageApi:
                 "user_message_mode_raw": settings.user_message_mode,
                 "dialogue_execute": settings.dialogue_execute,
                 "temp_execute": settings.temp_execute,
+                "hobby_execute": settings.hobby_execute,
                 "provisional_enabled": settings.provisional_enabled,
                 "synthetic_admin": settings.synthetic_admin,
                 "output_hint": settings.output_hint,
                 "wake_hint": settings.wake_hint,
+                "hobby_hint": settings.hobby_hint,
                 "random_min_minutes": settings.min_interval_minutes,
                 "random_max_minutes": settings.max_interval_minutes,
             },
@@ -528,10 +655,121 @@ class PageApi:
                 "wake_hint": str(
                     (settings_defaults.get("mind") or {}).get("wake_hint", "")
                 ),
+                "hobby_hint": str(
+                    (settings_defaults.get("mind") or {}).get("hobby_hint", "")
+                ),
             },
             "sessions": sessions,
             "traces": self._mark_duplicates(store.traces(20)),
         }
+
+    def _bili_cookie_view(self) -> dict[str, Any]:
+        """面板展示用：当前配置里的 B站 cookie（原样返回，仅面板可见）。"""
+        from . import bili_auth
+
+        config = bili_auth.read_config()
+        view: dict[str, Any] = {"path": str(bili_auth.config_path()), "exists": bool(config)}
+        for name in bili_auth.FIELDS:
+            value = str(config.get(name) or "")
+            view[name] = value
+            view[name + "_len"] = len(value)
+        return view
+
+    def _workspace_view(self, umo: str, limit: int = 40) -> dict[str, Any]:
+        """列出该会话工作区里她生成的文件（只读，供面板查看）。"""
+        view: dict[str, Any] = {"path": None, "exists": False, "files": [], "total_mb": 0.0}
+        root = None
+        with contextlib.suppress(Exception):
+            from astrbot.core.utils.astrbot_path import get_astrbot_workspaces_path
+            from astrbot.core.workspace import normalize_umo_for_workspace
+
+            root = Path(get_astrbot_workspaces_path()) / normalize_umo_for_workspace(umo)
+        if root is None:
+            return view
+        view["path"] = str(root)
+        if not root.is_dir():
+            return view
+        view["exists"] = True
+        files: list[dict[str, Any]] = []
+        total = 0
+        with contextlib.suppress(Exception):
+            for item in root.rglob("*"):
+                if not item.is_file():
+                    continue
+                with contextlib.suppress(OSError):
+                    size = item.stat().st_size
+                    total += size
+                    files.append(
+                        {
+                            "name": str(item.relative_to(root)).replace("\\", "/"),
+                            "kb": round(size / 1024, 1),
+                            "mtime": time.strftime(
+                                "%m-%d %H:%M", time.localtime(item.stat().st_mtime)
+                            ),
+                        }
+                    )
+        files.sort(key=lambda f: f["mtime"], reverse=True)
+        view["files"] = files[:limit]
+        view["count"] = len(files)
+        view["total_mb"] = round(total / 1024 / 1024, 1)
+        return view
+
+    def _hobby_last_view(self, store) -> dict[str, Any] | None:
+        """最近一条爱好轨迹（供面板展示"上一轮爱好"）。"""
+        for trace in store.traces(40):
+            if str(trace.get("kind") or "") != jobs_mod.KIND_HOBBY:
+                continue
+            steps = []
+            for step in (trace.get("steps") or [])[:6]:
+                args = step.get("args") if isinstance(step.get("args"), dict) else {}
+                steps.append(
+                    {
+                        "tool": step.get("tool"),
+                        "ok": bool(step.get("ok")),
+                        "error": step.get("error"),
+                        "args": args,
+                        "result": str(step.get("result_preview") or "")[:160],
+                    }
+                )
+            memory = trace.get("memory")
+            memory_text = ""
+            if isinstance(memory, dict):
+                memory_text = str(memory.get("result") or "")
+            return {
+                "at": trace.get("started_at"),
+                "human": timeutil.human(timeutil.from_iso(trace.get("started_at"))),
+                "trigger": trace.get("trigger"),
+                "reason": str(trace.get("reason") or "")[:160],
+                "message": str(trace.get("message") or "")[:300],
+                "memory": memory_text[:1200],
+                "steps": steps,
+            }
+        return None
+
+    async def _hobby_memory_view(self, settings) -> list[dict[str, Any]]:
+        """爱好记忆（最近 N 条），带 60 秒缓存，避免每次刷新都扫库。"""
+        cache = getattr(self, "_hobby_mem_cache", None)
+        now = time.time()
+        if cache and now - cache[0] < 60:
+            return cache[1]
+        items: list[Any] = []
+        with contextlib.suppress(Exception):
+            from . import memorydb
+
+            items, _stats = await memorydb.read_hobby_memories(
+                settings, limit=settings.hobby_memory_count, log=self.log
+            )
+        view = [
+            {
+                "at": item.created_at,
+                "text": item.text,
+                "via": item.via,
+                "topics": item.topics[:4],
+            }
+            for item in items
+        ]
+        self._hobby_mem_cache = (now, view)
+        return view
 
     async def _provider_label(self) -> str:
         try:
@@ -563,10 +801,16 @@ ROUTES: tuple[tuple[str, str, list[str], str], ...] = (
     ("dialogue/set", "post_dialogue_set", ["POST"], "proactive-mind set dialogue time"),
     ("hobby/set", "post_hobby_set", ["POST"], "proactive-mind set hobby time"),
     ("hobby/intent", "post_hobby_intent", ["POST"], "proactive-mind set hobby intent"),
+    ("hobby/watch", "post_hobby_watch", ["POST"], "proactive-mind set hobby watch url"),
     ("temp/add", "post_temp_add", ["POST"], "proactive-mind add temp job"),
     ("temp/set", "post_temp_set", ["POST"], "proactive-mind update temp job time"),
     ("temp/cancel", "post_temp_cancel", ["POST"], "proactive-mind cancel temp job"),
     ("cancel", "post_cancel", ["POST"], "proactive-mind cancel jobs"),
+    ("resume", "post_resume", ["POST"], "proactive-mind resume cancelled job"),
+    ("dialogue/topic", "post_dialogue_topic", ["POST"], "proactive-mind set dialogue topic"),
+    ("bili/check", "post_bili_check", ["POST"], "proactive-mind bilibili login check"),
+    ("bili/cookies", "post_bili_cookies", ["POST"], "proactive-mind save bilibili cookies"),
+    ("bili/parse", "post_bili_parse", ["POST"], "proactive-mind parse bilibili cookie paste"),
     ("run-now", "post_run_now", ["POST"], "proactive-mind run a cycle now"),
     ("outbound/preview", "post_outbound_preview", ["POST"], "proactive-mind preview outbound regex"),
     ("count/reset", "post_count_reset", ["POST"], "proactive-mind reset counter"),

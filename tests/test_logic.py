@@ -121,6 +121,72 @@ class TimeutilTests(unittest.TestCase):
 # ----------------------------------------------------------------------
 # 配置
 # ----------------------------------------------------------------------
+    def test_align_hobby_watch_with_intent(self) -> None:
+        """投递前：watch_url 必须和 intent 里的 BV+P 一致，否则按 intent 纠正。"""
+        import re as _re
+        from pathlib import Path as _P
+
+        src = (_P(__file__).resolve().parent.parent / "main.py").read_text(encoding="utf-8")
+        start = src.index("def _aligned_hobby_watch")
+        end = src.index("def _sync_watch_from_plan")
+        import sys as _sys
+
+        _sys.path.insert(0, str(_P(__file__).resolve().parent.parent))
+        from core import links as _links
+
+        ns = {"re": _re, "Any": object, "links": _links}
+        # 需要 links 与两个解析函数：把相关片段一起执行
+        start_bv = src.index("_BV_RE = ")
+        end_plan = src.index("class ProactiveMindPlugin")
+        exec(src[start_bv:end_plan], ns)  # noqa: S102
+        aligned = ns["_aligned_hobby_watch"]
+        jobs = {
+            "hobby": {
+                "intent": "跑 SG04-P1：https://www.bilibili.com/video/BV1wM4m117iP?p=1",
+                "watch_url": "https://www.bilibili.com/video/BV1UZ421T7XV/?p=3",
+                "watch_part": 3,
+            }
+        }
+        got = aligned(jobs)
+        # P1 不写 ?p=1（和 links.compose 的规范一致），视频插件默认就取第 1 个 P
+        self.assertEqual(got, "https://www.bilibili.com/video/BV1wM4m117iP/")
+        self.assertEqual(jobs["hobby"]["watch_url"], got)
+        self.assertEqual(jobs["hobby"]["watch_part"], 1)
+        self.assertEqual(jobs["hobby"]["watch_from"], "intent")
+        # intent 没写视频时，保留原 watch_url
+        jobs2 = {"hobby": {"intent": "只查台账", "watch_url": "https://www.bilibili.com/video/BV1wM4m117iP/?p=2"}}
+        self.assertEqual(aligned(jobs2), "https://www.bilibili.com/video/BV1wM4m117iP/?p=2")
+
+    def test_extract_video_link(self) -> None:
+        """从文字里抠 BV / 分P / b23，供唤醒消息带链接触发视频插件。"""
+        from core import links
+
+        self.assertEqual(links.extract_video_link("看 BV14x4y1s7v7 这集"), "https://www.bilibili.com/video/BV14x4y1s7v7/")
+        self.assertEqual(
+            links.extract_video_link("看 BV14x4y1s7v7 的 P3"),
+            "https://www.bilibili.com/video/BV14x4y1s7v7/?p=3",
+        )
+        self.assertEqual(
+            links.extract_video_link("BV14x4y1s7v7 第3个P"),
+            "https://www.bilibili.com/video/BV14x4y1s7v7/?p=3",
+        )
+        self.assertEqual(
+            links.extract_video_link("BV14x4y1s7v7?p=4"),
+            "https://www.bilibili.com/video/BV14x4y1s7v7/?p=4",
+        )
+        self.assertEqual(links.extract_video_link("没有链接"), "")
+        self.assertEqual(links.extract_video_link("https://b23.tv/abc123"), "https://b23.tv/abc123")
+
+    def test_tools_helper_is_defined(self) -> None:
+        """tools.py 里用到的模块级 helper 必须真的存在（上次 _umo_of 漏定义害她查不了 job）。"""
+        from pathlib import Path as _P
+
+        src = (_P(__file__).resolve().parent.parent / "core" / "tools.py").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("def _umo_of(", src)
+        self.assertIn("_umo_of(context)", src)
+
 class SettingsTests(unittest.TestCase):
     def test_defaults(self) -> None:
         settings = Settings({})
@@ -857,6 +923,99 @@ class Harness:
         return False
 
 
+class SdSelfCheckSettingTests(unittest.TestCase):
+    """mind.sd_self_check 控制她能否看见自己刚生成的图。"""
+
+    def test_default_enabled(self) -> None:
+        settings = make_settings()
+        self.assertTrue(settings.sd_self_check)
+
+    def test_can_be_disabled(self) -> None:
+        settings = make_settings(**{"mind.sd_self_check": "false"})
+        self.assertFalse(settings.sd_self_check)
+
+    def test_sd_look_not_registered_when_disabled(self) -> None:
+        """关掉自检时，连 sd_look 都不该注册（省识图 token）。
+
+        sd_tools 依赖 astrbot 运行时，单测里只静态校验注册逻辑。
+        """
+        src = (PLUGIN_ROOT / "core" / "sd_tools.py").read_text(encoding="utf-8")
+        self.assertIn("if _self_check_enabled(plugin):", src)
+        self.assertIn("tools.append(SdLookTool(plugin=plugin))", src)
+        # sd_generate 仍然无条件注册
+        self.assertIn("SdGenerateTool(plugin=plugin),", src)
+
+
+class ScheduleToolTests(unittest.TestCase):
+    """pmind_schedule 只排期，不再替她写记忆。"""
+
+    def test_hobby_branch_has_no_memory_write(self) -> None:
+        src = (Path(__file__).resolve().parent.parent / "core" / "tools.py").read_text(
+            encoding="utf-8"
+        )
+        self.assertNotIn("创建爱好节奏前的本轮总结", src)
+        # 爱好分支仍然要把 intent 落进 job
+        self.assertIn("intent=intent or summary or None", src)
+
+
+class AggregateSettingTests(unittest.TestCase):
+    """连发聚合：文字/图片双窗口 + 上限，取代旧的 debounce_seconds。"""
+
+    def test_defaults(self) -> None:
+        s = make_settings()
+        self.assertTrue(s.aggregate_enabled)
+        self.assertEqual(s.text_window_seconds, 3.0)
+        self.assertEqual(s.image_window_seconds, 8.0)
+        self.assertEqual(s.max_wait_seconds, 30.0)
+
+    def test_custom_and_clamped(self) -> None:
+        s = make_settings(**{
+            "basic.text_window_seconds": 0,
+            "basic.image_window_seconds": 12,
+            "basic.max_wait_seconds": 45,
+            "basic.aggregate_enabled": "false",
+        })
+        self.assertEqual(s.text_window_seconds, 0.0)
+        self.assertEqual(s.image_window_seconds, 12.0)
+        self.assertEqual(s.max_wait_seconds, 45.0)
+        self.assertFalse(s.aggregate_enabled)
+
+    def test_hook_defined_on_plugin_class(self) -> None:
+        """钩子必须在主类里（注册器只扫类自身方法），不能只放在 mixin。"""
+        src = (PLUGIN_ROOT / "main.py").read_text(encoding="utf-8")
+        self.assertIn("async def aggregate_user_messages", src)
+        self.assertIn("filter.event_message_type(filter.EventMessageType.ALL, priority=1)", src)
+
+
+class FlowContentDecodeTests(unittest.TestCase):
+    """平台流水里的序列化内容必须还原成纯文本（曾导致面板显示一堆 \\uXXXX 乱码）。"""
+
+    def test_platform_wrapped_message_decoded(self) -> None:
+        raw = '{"type": "bot", "message": [{"type": "plain", "text": "你再不动我就钻桌底"}]}'
+        self.assertEqual(flow.content_to_text(raw), "你再不动我就钻桌底")
+
+    def test_plain_text_untouched(self) -> None:
+        self.assertEqual(flow.content_to_text("普通中文不该被动"), "普通中文不该被动")
+
+    def test_simple_dict_text_key(self) -> None:
+        self.assertEqual(flow.content_to_text('{"text": "简单形态"}'), "简单形态")
+
+    def test_think_is_skipped(self) -> None:
+        self.assertEqual(flow.content_to_text('{"type": "think", "text": "思考中"}'), "")
+
+    def test_list_of_parts_joined(self) -> None:
+        raw = [{"type": "plain", "text": "第一段"}, {"type": "plain", "text": "第二段"}]
+        self.assertEqual(flow.content_to_text(raw), "第一段\n第二段")
+
+    def test_records_to_items_uses_clean_text(self) -> None:
+        records = [
+            {"role": "assistant", "content": '{"type": "bot", "message": [{"type": "plain", "text": "我说话了"}]}'},
+        ]
+        items = flow.records_to_items(records)
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0].text, "我说话了")
+
+
 class DialogueCycleTests(unittest.IsolatedAsyncioTestCase):
     async def test_spoke_creates_dialogue_job_and_no_auto_memory(self) -> None:
         """对话周期：说了话就必须排对话作业；记忆由她自己决定，不自动写。"""
@@ -1132,6 +1291,213 @@ class DialogueCycleTests(unittest.IsolatedAsyncioTestCase):
                 delta = (timeutil.from_iso(job["next_at"]) - timeutil.now(TZ)).total_seconds() / 60
                 self.assertAlmostEqual(delta, 20, delta=2)
 
+    async def test_skip_once_keeps_job_alive_and_clears_topic(self) -> None:
+        """仅取消本次：清时间与话题，但作业不终止；用户下次发言能重新排上。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            async with Harness(tmp, [], settings=make_settings()) as h:
+                session = h.store.session(UMO)
+                session["jobs"]["dialogue"]["next_at"] = timeutil.iso(timeutil.now(TZ))
+                session["jobs"]["dialogue"]["topic"] = "旧话题"
+                session["jobs"]["dialogue"]["topic_at"] = timeutil.iso(timeutil.now(TZ))
+
+                # 仅取消本次 = 撤掉排程 + 清 next_at/话题，但 cancelled 保持 False
+                h.scheduler.cancel(UMO, kind=jobs_mod.KIND_DIALOGUE)
+                session["jobs"]["dialogue"]["next_at"] = None
+                session["jobs"]["dialogue"]["topic"] = None
+                session["jobs"]["dialogue"]["topic_at"] = None
+
+                self.assertFalse(session["jobs"]["dialogue"].get("cancelled"))
+                self.assertIsNone(session["jobs"]["dialogue"].get("next_at"))
+                self.assertIsNone(session["jobs"]["dialogue"].get("topic"))
+
+                # 下一次用户发言照常排新时间（没被终止挡住）
+                trace = h.store.new_trace(UMO, "user_message", jobs_mod.KIND_DIALOGUE)
+                h.engine._schedule_dialogue(
+                    UMO, "+30m", trace, now=timeutil.now(TZ), bypass_limit=True
+                )
+                self.assertIsNotNone(
+                    h.store.session(UMO)["jobs"]["dialogue"].get("next_at")
+                )
+
+    async def test_topic_from_recorded_for_tool_and_marker(self) -> None:
+        """话题来源要能区分标记 / 工具 / 面板（写入 topic_from）。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            async with Harness(tmp, [], settings=make_settings()) as h:
+                # 标记路径
+                trace = await h.engine.record_main_agent_reply(
+                    UMO, kind=jobs_mod.KIND_DIALOGUE, text="嗯", marker="+20m|标记写的话题"
+                )
+                session = h.store.session(UMO)
+                self.assertEqual(session["jobs"]["dialogue"].get("topic"), "标记写的话题")
+                self.assertEqual(session["jobs"]["dialogue"].get("topic_from"), "marker")
+                self.assertEqual(trace.get("topic_from"), "marker")
+
+    async def test_hobby_intent_syncs_watch_part(self) -> None:
+        """计划里写 P2，目标视频要跟着变成 ?p=2（否则投递还看旧的P3）。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            async with Harness(tmp, [], settings=make_settings()) as h:
+                session = h.store.session(UMO)
+                session["jobs"]["hobby"]["watch_url"] = "https://www.bilibili.com/video/BV14x4y1s7v7/?p=3"
+                session["jobs"]["hobby"]["watch_part"] = 3
+                target = timeutil.now(TZ) + timedelta(hours=1)
+                h.engine._schedule_hobby(
+                    UMO,
+                    timeutil.iso(target),
+                    {"errors": [], "warnings": []},
+                    now=timeutil.now(TZ),
+                    intent="补SG01-2：用 BV14x4y1s7v7 的第2个P",
+                )
+                job = h.store.session(UMO)["jobs"]["hobby"]
+                self.assertEqual(job.get("watch_part"), 2)
+                self.assertTrue(str(job.get("watch_url")).endswith("?p=2"))
+                self.assertEqual(job.get("watch_from"), "plan")
+
+    async def test_hobby_marker_merges_into_dialogue_topic(self) -> None:
+        """爱好轮结尾的标记要把"下次要做的事"并进对话节奏的下次话题。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            async with Harness(tmp, [], settings=make_settings()) as h:
+                session = h.store.session(UMO)
+                session["jobs"]["dialogue"]["topic"] = "闲聊：问他今天吃没吃"
+                await h.engine.record_main_agent_reply(
+                    UMO, kind=jobs_mod.KIND_HOBBY, text="这段看完了", marker="+2h|跑 SG03-1 第一段"
+                )
+                job = h.store.session(UMO)["jobs"]["dialogue"]
+                self.assertIn("闲聊：问他今天吃没吃", str(job.get("topic")))
+                self.assertIn("跑 SG03-1 第一段", str(job.get("topic")))
+                self.assertEqual(job.get("topic_from"), "hobby_marker")
+                # 再记一次同样的标记，不该无限叠加
+                await h.engine.record_main_agent_reply(
+                    UMO, kind=jobs_mod.KIND_HOBBY, text="又说一次", marker="+2h|跑 SG03-1 第一段"
+                )
+                again = str(h.store.session(UMO)["jobs"]["dialogue"].get("topic"))
+                self.assertEqual(again.count("跑 SG03-1 第一段"), 1)
+
+    async def test_hobby_collision_delays_only_five_minutes(self) -> None:
+        """爱好与对话撞车：只把爱好这条推后 5 分钟，其它不动。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            async with Harness(tmp, [], settings=make_settings()) as h:
+                now = timeutil.now(TZ)
+                collide = now + timedelta(minutes=60)
+                session = h.store.session(UMO)
+                session["jobs"]["dialogue"]["next_at"] = timeutil.iso(collide)
+                session["jobs"]["dialogue"]["topic"] = "闲聊"
+                h.scheduler.set_wake(UMO, collide, kind=jobs_mod.KIND_DIALOGUE)
+                # 模拟工具把爱好排在同一时刻
+                session["jobs"]["hobby"]["next_at"] = timeutil.iso(collide)
+                trace = await h.engine.record_main_agent_reply(
+                    UMO,
+                    kind=jobs_mod.KIND_HOBBY,
+                    text="看完了",
+                    marker="+60m|跑 SG04-P1",
+                )
+                hobby_next = timeutil.from_iso(h.store.session(UMO)["jobs"]["hobby"].get("next_at"))
+                self.assertIsNotNone(hobby_next)
+                self.assertAlmostEqual((hobby_next - collide).total_seconds() / 60, 5, delta=2)
+                self.assertEqual(trace.get("collision_shift_minutes"), 5)
+                self.assertEqual(trace.get("collision_with"), jobs_mod.KIND_DIALOGUE)
+                self.assertIn(
+                    "SG04-P1", str(h.store.session(UMO)["jobs"]["dialogue"].get("topic"))
+                )
+
+    async def test_hobby_marker_never_delays_dialogue(self) -> None:
+        """B 方案：对话本来更早时，爱好标记不许把它推后。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            async with Harness(tmp, [], settings=make_settings()) as h:
+                now = timeutil.now(TZ)
+                early = now + timedelta(minutes=20)
+                session = h.store.session(UMO)
+                session["jobs"]["dialogue"]["next_at"] = timeutil.iso(early)
+                h.scheduler.set_wake(UMO, early, kind=jobs_mod.KIND_DIALOGUE)
+                await h.engine.record_main_agent_reply(
+                    UMO, kind=jobs_mod.KIND_HOBBY, text="看完了", marker="+6h|跑 SG05-P1"
+                )
+                kept = timeutil.from_iso(h.store.session(UMO)["jobs"]["dialogue"].get("next_at"))
+                self.assertIsNotNone(kept)
+                self.assertAlmostEqual((kept - early).total_seconds(), 0, delta=2)
+
+    async def test_marker_does_not_touch_tool_intent(self) -> None:
+        """工具写的长计划不被标记改写；标记只进对话话题。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            async with Harness(tmp, [], settings=make_settings()) as h:
+                long_plan = (
+                    "跑 SG02-5 收尾：https://www.bilibili.com/video/BV1UZ421T7XV?p=5 "
+                    "步骤 1) 核对 page=5 2) 只写站得住的 3) 落台账"
+                )
+                now = timeutil.now(TZ)
+                h.engine._schedule_hobby(
+                    UMO,
+                    timeutil.iso(now + timedelta(hours=2)),
+                    {"errors": [], "warnings": []},
+                    now=now,
+                    intent=long_plan,
+                )
+                await h.engine.record_main_agent_reply(
+                    UMO, kind=jobs_mod.KIND_HOBBY, text="看完了", marker="+3h|跑 SG02-5 收尾"
+                )
+                session = h.store.session(UMO)
+                self.assertEqual(session["jobs"]["hobby"].get("intent"), long_plan)
+                dialogue_topic = str(session["jobs"]["dialogue"].get("topic") or "")
+                self.assertIn("跑 SG02-5 收尾", dialogue_topic)
+
+    async def test_hobby_next_comes_from_tool_and_marker_updates_dialogue(self) -> None:
+        """新分工：下一轮爱好由 pmind_schedule 落定；结尾标记只更新对话 job。"""
+        settings = make_settings(
+            **{"hobby.min_interval_minutes": 5, "hobby.max_interval_minutes": 2880}
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            async with Harness(tmp, [], settings=settings) as h:
+                now = timeutil.now(TZ)
+                session = h.store.session(UMO)
+                # 模拟她本轮开头已经用 pmind_schedule 定好了爱好：2 小时后、跑 SG02-5
+                session["jobs"]["hobby"]["next_at"] = timeutil.iso(now + timedelta(hours=2))
+                session["jobs"]["hobby"]["intent"] = "跑 SG02-5（带 ?p=5 链接）"
+                session["jobs"]["hobby"]["intent_from"] = "tool"
+                session["hobby_pending_at"] = timeutil.iso(now)
+                trace = await h.engine.record_main_agent_reply(
+                    UMO,
+                    kind=jobs_mod.KIND_HOBBY,
+                    text="翻完收藏夹了，挑出 3 个候选。",
+                    marker="+6h|晚上问问他今天看的那集怎么样",
+                    note="爱好轮到点",
+                )
+                # 爱好：按工具给的时间，标记不许改
+                self.assertEqual(trace.get("next_from"), "tool")
+                session = h.store.session(UMO)
+                hobby = session["jobs"]["hobby"]
+                self.assertIn("SG02-5", hobby.get("intent") or "")
+                scheduled = h.scheduler.jobs[(UMO, jobs_mod.KIND_HOBBY, None)]
+                self.assertAlmostEqual(
+                    (scheduled - now).total_seconds() / 60, 120, delta=3
+                )
+                # 对话：被标记排到 +6h，话题也并进来
+                dialogue = session["jobs"]["dialogue"]
+                self.assertAlmostEqual(
+                    (timeutil.from_iso(dialogue.get("next_at")) - now).total_seconds() / 60,
+                    360,
+                    delta=3,
+                )
+                self.assertEqual(dialogue.get("time_from"), "hobby_marker")
+                self.assertIn("晚上问问他", str(dialogue.get("topic")))
+
+    async def test_hobby_round_without_marker_falls_back_in_hobby_range(self) -> None:
+        """爱好轮没给时间：在爱好区间里随机，不是对话区间。"""
+        settings = make_settings(
+            **{"hobby.min_interval_minutes": 60, "hobby.max_interval_minutes": 61}
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            async with Harness(tmp, [], settings=settings) as h:
+                trace = await h.engine.record_main_agent_reply(
+                    UMO,
+                    kind=jobs_mod.KIND_HOBBY,
+                    text="这轮什么都没干成。",
+                    marker=None,
+                    note="爱好轮到点",
+                )
+                self.assertEqual(trace.get("next_from"), "random_fallback")
+                scheduled = h.scheduler.jobs[(UMO, jobs_mod.KIND_HOBBY, None)]
+                delta = (scheduled - timeutil.now(TZ)).total_seconds() / 60
+                self.assertAlmostEqual(delta, 60, delta=3)
+
     async def test_record_main_agent_reply_books_the_job(self) -> None:
         """主 Agent 到点发言后的记账：act/sent 如实、job 更新、话题清空。"""
         settings = make_settings(
@@ -1322,6 +1688,47 @@ class HobbyCycleTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn((UMO, jobs_mod.KIND_HOBBY, None), h.scheduler.jobs)
                 self.assertEqual(h.store.session(UMO)["jobs"]["hobby"]["intent"][:4], "这轮看了")
                 self.assertLess(h.scheduler.order.index("memory"), h.scheduler.order.index("schedule:hobby"))
+
+    async def test_hobby_skips_memory_without_summary(self) -> None:
+        """爱好轮不再强制写记忆：没给 memory 就一条都不写。"""
+        script = [
+            {
+                "act": True,
+                "reason": "看完了但没什么想法",
+                "thought": "走个流程",
+                "steps": [],
+                "message": "第五集看完了",
+                "memory": "",
+                "hobby_next_at": "+6h",
+            }
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            async with Harness(tmp, script) as h:
+                trace = await h.engine.run(UMO, jobs_mod.KIND_HOBBY, trigger="hobby_cron")
+                self.assertEqual(h.memory_calls, [])
+                self.assertTrue(trace["memory"].get("skipped"))
+                self.assertEqual(trace["memory"].get("reason"), "nothing_worth_remembering")
+                self.assertNotIn("memory_text", trace)
+                self.assertIn((UMO, jobs_mod.KIND_HOBBY, None), h.scheduler.jobs)
+
+    async def test_hobby_writes_memory_when_summary_given(self) -> None:
+        """她给了值得记的观后感 → 仍然要写。"""
+        script = [
+            {
+                "act": True,
+                "reason": "这集有个点挺好",
+                "steps": [],
+                "message": "这一集的伏笔回收了",
+                "memory": "第五集 P3 伏笔回收，红莉栖那句“缺全局视野”是夸人",
+                "hobby_next_at": "+6h",
+            }
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            async with Harness(tmp, script) as h:
+                trace = await h.engine.run(UMO, jobs_mod.KIND_HOBBY, trigger="hobby_cron")
+                self.assertEqual(len(h.memory_calls), 1)
+                self.assertIn("伏笔回收", h.memory_calls[0]["content"])
+                self.assertIn("memory_text", trace)
 
     async def test_hobby_runs_counts_execution_not_scheduling(self) -> None:
         """runs 只在真正到期执行时 +1；手动触发/面板改时间不计数。"""

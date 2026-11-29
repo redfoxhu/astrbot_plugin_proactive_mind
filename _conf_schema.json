@@ -27,17 +27,6 @@
         ],
         "default": "decide"
       },
-      "debounce_seconds": {
-        "description": "用户连发的合并窗口（秒）",
-        "hint": "窗口内多条消息只触发一次判断。（允许范围：0–120）",
-        "type": "int",
-        "default": 3,
-        "slider": {
-          "min": 0,
-          "max": 120,
-          "step": 1
-        }
-      },
       "post_reply_delay_seconds": {
         "description": "回复后延迟判断（秒）",
         "hint": "等回复与记忆落库后再读流水。（允许范围：0–60）",
@@ -54,6 +43,30 @@
         "hint": "主 Agent 在回复末尾写 [[pmind_next:+90m]]，插件在发送前抠掉并据此更新对话节奏（用户看不到）。",
         "type": "bool",
         "default": true
+      },
+      "aggregate_enabled": {
+        "description": "连发消息合并成一条（只触发一次判断/回复）",
+        "hint": "开启后，用户连发的文字/图片会在窗口内合并，窗口到期只回一次；关闭则每条各处理一次。",
+        "type": "bool",
+        "default": true
+      },
+      "text_window_seconds": {
+        "description": "纯文字消息的合并窗口（秒）",
+        "hint": "收到文字后等这么久；期间再来消息就重新计时。0 = 文字不合并（单条立即处理）。",
+        "type": "float",
+        "default": 3.0
+      },
+      "image_window_seconds": {
+        "description": "含图片消息的合并窗口（秒）",
+        "hint": "缓冲里只要出现图片就用这个窗口，通常比文字窗口长，给用户补图和补说明的时间。",
+        "type": "float",
+        "default": 8.0
+      },
+      "max_wait_seconds": {
+        "description": "最长等待上限（秒）",
+        "hint": "用户一直发就一直续期；从第一条算起超过这个上限就强制合并提交，避免永远不回。",
+        "type": "float",
+        "default": 30.0
       }
     }
   },
@@ -484,6 +497,28 @@
       "synthetic_admin": {
         "description": "插件工具轮使用管理员身份",
         "hint": "插件自己跑的轮次（爱好等）调用受限工具时需要；关掉后 qts 的 browser_* 等仅管理员工具会被拒绝。",
+        "type": "bool",
+        "default": true
+      },
+      "hobby_execute": {
+        "description": "爱好作业由谁执行",
+        "hint": "main_agent=投递给主 Agent（可用工具、能触发 B 站解析等消息钩子）；plugin=插件自己跑（省 token，但用不了工具）。",
+        "type": "string",
+        "options": [
+          "main_agent",
+          "plugin"
+        ],
+        "default": "main_agent"
+      },
+      "hobby_hint": {
+        "description": "爱好轮「本轮要求」（可改，可恢复默认）",
+        "hint": "仅爱好轮到点时注入；写清这轮要做到什么、要不要写记忆、结尾用 [[pmind_next:时间|要做什么]] 给出下一轮。",
+        "type": "text",
+        "default": "■ 本轮要求\n1. 先想清楚这轮要达成什么；可以连续多步工具调用，别只开一次浏览器就收工。\n2. 完成后写一条爱好记忆：本轮实际做了什么 + 还没做完的部分。\n3. 结尾必须给出下一轮爱好：写做什么、什么时候做，格式和对话轮一致：\n   [[pmind_next:+6h|下轮想做的事]]"
+      },
+      "sd_self_check": {
+        "description": "允许她用视觉看自己生成的图（关闭则连 sd_look 一起禁用）",
+        "hint": "开启：sd_generate 出图后自动回读一段【画面自检】，并暴露 sd_look 工具。关闭：出图只给文件路径，sd_look 工具也不注册（省识图 token）。改完需重载插件。",
         "type": "bool",
         "default": true
       }

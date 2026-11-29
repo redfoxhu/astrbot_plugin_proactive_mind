@@ -24,7 +24,13 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "trigger_on_user_message": True,
         "user_message_mode": "decide",
         "next_time_marker": True,
-        "debounce_seconds": 3,
+        # 连发合并：纯文字窗口 / 含图片窗口（秒），以及从第一条算起的最长等待上限
+        "text_window_seconds": 3,
+        "image_window_seconds": 8,
+        "max_wait_seconds": 30,
+        "aggregate_enabled": True,
+        # 旧键：已废弃（合并逻辑改用 text/image 双窗口，本键不再读取）
+        "debounce_seconds": 0,
         "post_reply_delay_seconds": 2,
     },
     "state": {
@@ -65,15 +71,23 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "count_only_when_message_sent": False,
     },
     "mind": {
-        # 对话/临时作业由谁执行：main_agent=投递给主 Agent 走完整管线（含工具循环）
+        # 对话/临时/爱好作业由谁执行：main_agent=投递给主 Agent 走完整管线（含工具循环）
         "dialogue_execute": "main_agent",
         "temp_execute": "main_agent",
+        "hobby_execute": "main_agent",
         # 交还主 Agent 时先按随机区间垫一个保底时间
         "provisional_enabled": True,
         # 插件自己跑的工具轮：合成事件是否带管理员身份（决定 qts 浏览器等受限工具能否调用）
         "synthetic_admin": True,
         # 两次唤醒投递的最小间隔（秒）：防止保底 job 与真实到点重复唤醒
         "delivery_guard_seconds": 90,
+    "bili_auth_enable": True,
+    "bili_auth_interval_hours": 12,
+    "bili_auth_alert": True,
+    # 她生成的图要不要自己看一眼（用多模态模型回读，返回【画面自检】）
+    "sd_self_check": True,
+    "merge_hobby_topic_into_dialogue": True,
+    "merge_hobby_time_into_dialogue": True,
         # 投递后等这么久还没回复，才补垫保底（秒）
         "provisional_grace_seconds": 120,
         # 记账只认最近 N 秒内的投递（秒），防止旧事件重复改时间
@@ -90,6 +104,15 @@ DEFAULTS: dict[str, dict[str, Any]] = {
             "上次留下的念头：{topic}\n"
             "距上次对话：{since}\n"
             "语气按你自己来，别像在回答提问；先想清楚要不要查/调工具，再开口。"
+        ),
+        # 仅“爱好轮到点”那一轮注入（面板可改，可恢复默认）
+        "hobby_hint": (
+            "■ 本轮要求\n"
+            "1. 先想清楚这轮要达成什么；可以连续多步工具调用，别只开一次浏览器就收工。\n"
+            "2. 记忆自己决定：这轮真有你值得记住的观感/结论，才调 memorize 工具写一条；"
+            "只是走流程做完、没什么想法就跳过。pmind_schedule 只排期，不会替你写记忆。\n"
+            "3. 结尾必须给出下一轮爱好：写做什么、什么时候做，格式和对话轮一致：\n"
+            "   [[pmind_next:+6h|下轮想做的事]]"
         ),
         "decision_provider_id": "",
         "llm_timeout_seconds": 90,
@@ -338,6 +361,26 @@ class Settings:
         """
         mode = as_str(self.raw("basic", "user_message_mode"), "decide").strip().lower()
         return mode if mode in {"record_only", "decide", "schedule_only"} else "decide"
+
+    @property
+    def aggregate_enabled(self) -> bool:
+        """连发消息是否合并成一条事件（只触发一次回复/判断）。"""
+        return as_bool(self.raw("basic", "aggregate_enabled"), True)
+
+    @property
+    def text_window_seconds(self) -> float:
+        """纯文字消息的合并窗口（秒）；0 = 不合并文字。"""
+        return as_float(self.raw("basic", "text_window_seconds"), 3.0, 0.0, 120.0)
+
+    @property
+    def image_window_seconds(self) -> float:
+        """含图片消息的合并窗口（秒）；通常比文字窗口长。"""
+        return as_float(self.raw("basic", "image_window_seconds"), 8.0, 0.0, 300.0)
+
+    @property
+    def max_wait_seconds(self) -> float:
+        """从第一条消息算起的最长等待上限（秒），防止用户一直发导致永不回复。"""
+        return as_float(self.raw("basic", "max_wait_seconds"), 30.0, 1.0, 600.0)
 
     @property
     def debounce_seconds(self) -> int:
@@ -593,6 +636,12 @@ class Settings:
         return mode if mode in {"main_agent", "plugin"} else "main_agent"
 
     @property
+    def hobby_execute(self) -> str:
+        """爱好 cron 由谁执行：main_agent（投递唤醒事件，可用工具）| plugin（插件自己跑）。"""
+        mode = as_str(self.raw("mind", "hobby_execute"), "main_agent").strip().lower()
+        return mode if mode in {"main_agent", "plugin"} else "main_agent"
+
+    @property
     def output_hint(self) -> str:
         """每轮注入的"结尾给时间+话题"提醒（空=不注入）。"""
         return as_str(self.raw("mind", "output_hint"), "")
@@ -603,6 +652,11 @@ class Settings:
         return as_str(self.raw("mind", "wake_hint"), "")
 
     @property
+    def hobby_hint(self) -> str:
+        """爱好轮注入的"本轮要求"块（面板可改；空=不注入）。"""
+        return as_str(self.raw("mind", "hobby_hint"), "")
+
+    @property
     def wake_record_window_seconds(self) -> int:
         """记账只认最近 N 秒内的投递（秒）。"""
         return as_int(self.raw("mind", "wake_record_window_seconds"), 600, 60, 7200)
@@ -611,6 +665,31 @@ class Settings:
     def provisional_grace_seconds(self) -> int:
         """投递后等多久没回复才补垫保底（秒，0=不补）。"""
         return as_int(self.raw("mind", "provisional_grace_seconds"), 120, 0, 1800)
+
+    @property
+    def merge_hobby_time_into_dialogue(self) -> bool:
+        return as_bool(self.raw("mind", "merge_hobby_time_into_dialogue"), True)
+
+    @property
+    def merge_hobby_topic_into_dialogue(self) -> bool:
+        return as_bool(self.raw("mind", "merge_hobby_topic_into_dialogue"), True)
+
+    @property
+    def bili_auth_enable(self) -> bool:
+        return as_bool(self.raw("mind", "bili_auth_enable"), True)
+
+    @property
+    def bili_auth_interval_hours(self) -> int:
+        return as_int(self.raw("mind", "bili_auth_interval_hours"), 12, 1, 168)
+
+    @property
+    def bili_auth_alert(self) -> bool:
+        return as_bool(self.raw("mind", "bili_auth_alert"), True)
+
+    @property
+    def sd_self_check(self) -> bool:
+        """她生成的图是否回读给多模态模型（关掉=她只拿到文件路径，不知道画成什么样）。"""
+        return as_bool(self.raw("mind", "sd_self_check"), True)
 
     @property
     def delivery_guard_seconds(self) -> int:

@@ -71,6 +71,23 @@
       </div>
       <div class="actions">
         <button class="primary" id="btn-save-cfg">保存全局设置</button>
+        <button class="ghost" id="btn-refresh-cfg">刷新</button>
+        <div id="bili-auth" class="meta"></div>
+        <div class="actions"><button class="ghost" id="btn-bili-check">检查 B站登录</button></div>
+        <details id="bili-cookie-box" style="margin-top:6px">
+          <summary class="meta">B站 cookie（点开查看/粘贴/编辑）</summary>
+          <div id="bili-cookie-summary" class="meta"></div>
+          <div class="field"><span>整条 Cookie 或 JSON（支持 sessdata=…; bili_jct=…; buvid3=…; DedeUserID=…; ac_time_value=…）</span>
+            <textarea id="bili-cookie-raw" rows="3" style="width:100%" placeholder="直接 Ctrl+V 整条 Cookie，保存时自动挑出需要的 5 个字段"></textarea></div>
+          <div class="field"><span>sessdata</span><input id="bili-sessdata" type="text" style="width:100%" /></div>
+          <div class="field"><span>bili_jct</span><input id="bili-bili_jct" type="text" style="width:100%" /></div>
+          <div class="field"><span>buvid3</span><input id="bili-buvid3" type="text" style="width:100%" /></div>
+          <div class="field"><span>dedeuserid</span><input id="bili-dedeuserid" type="text" style="width:100%" /></div>
+          <div class="field"><span>ac_time_value（refresh_token，续期必需）</span><input id="bili-ac_time_value" type="text" style="width:100%" /></div>
+          <div class="actions"><button class="ghost" id="btn-bili-parse">先看识别结果</button>
+          <button class="primary" id="btn-bili-save">保存并检查</button>
+          <span class="meta">留空表示不改动；已配置的字段不会显示原值</span></div>
+        </details>
         <button class="ghost" id="btn-refresh">刷新</button>
       </div>
     </section>
@@ -96,6 +113,14 @@
           <div class="actions">
             <button class="primary" id="btn-save-wake-hint">保存</button>
             <button class="ghost" id="btn-reset-wake-hint">恢复默认</button>
+          </div>
+        </div>
+        <div class="field">
+          <span>hobby_hint（仅爱好轮到点注入：本轮要求）</span>
+          <textarea id="cfg-hobby-hint" rows="6" style="width: 100%"></textarea>
+          <div class="actions">
+            <button class="primary" id="btn-save-hobby-hint">保存</button>
+            <button class="ghost" id="btn-reset-hobby-hint">恢复默认</button>
           </div>
         </div>
       </div>

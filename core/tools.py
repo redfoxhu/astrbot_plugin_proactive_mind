@@ -34,6 +34,15 @@ SCHEDULE_TOOL_NAME = "pmind_schedule"
 _KIND_DESC = "目标节奏：dialogue=对话节奏（只会有一个，覆盖旧的）；hobby=爱好节奏（只会有一个，覆盖旧的）；temp=临时提醒（可多个、一次性）"
 
 
+def _umo_of(context: Any) -> str:
+    """从工具上下文里取会话 umo（拿不到就返回空串，由插件回退到第一个会话）。"""
+    try:
+        event = getattr(getattr(context, "context", None), "event", None)
+        return str(getattr(event, "unified_msg_origin", "") or "")
+    except Exception:
+        return ""
+
+
 @dataclass
 class ProactiveWakeTool(FunctionTool[AstrAgentContext]):
     """让机器人给自己加一条临时提醒。"""
@@ -124,7 +133,7 @@ class ProactiveScheduleTool(FunctionTool[AstrAgentContext]):
                 },
                 "intent": {
                     "type": "string",
-                    "description": "kind=hobby 时的下轮计划：下次醒来打算做什么（会存进作业与提示词）。",
+                    "description": "下轮计划（dialogue/hobby 都生效）：dialogue 会写进『下次话题』，hobby 会写进『下轮计划』并注入下一轮提示词。",
                 },
                 "summary": {
                     "type": "string",
@@ -159,6 +168,84 @@ class ProactiveScheduleTool(FunctionTool[AstrAgentContext]):
             intent=intent,
             summary=summary,
         )
+
+
+STATUS_TOOL_NAME = "pmind_status"
+RUN_NOW_TOOL_NAME = "pmind_run_now"
+
+
+@dataclass
+class ProactiveStatusTool(FunctionTool[AstrAgentContext]):
+    """查看自己当前的节奏作业（下次时间 / 下轮计划 / 是否已取消）。"""
+
+    __pydantic_config__ = {"arbitrary_types_allowed": True}
+
+    plugin: Any = None
+    name: str = STATUS_TOOL_NAME
+    description: str = (
+        "查看你自己现在的节奏作业：下次到点时间、下一轮打算做什么、是否被取消、已经跑了几轮。"
+        "决定要不要调整节奏、或想确认『下一轮爱好安排』时先调它。"
+    )
+    parameters: dict[str, Any] = field(
+        default_factory=lambda: {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "type": "string",
+                    "enum": ["dialogue", "hobby", "temp", "all"],
+                    "description": "要看哪一类，默认 all。",
+                }
+            },
+            "required": [],
+        }
+    )
+
+    async def call(
+        self,
+        context: ContextWrapper[AstrAgentContext],
+        kind: str = "all",
+        **_: Any,
+    ) -> ToolExecResult:
+        status = await self.plugin.job_status(kind=kind, umo=_umo_of(context))
+        if not status.get("ok"):
+            return f"error: {status.get('error') or 'unknown'}"
+        return status.get("text") or "（没有作业）"
+
+
+@dataclass
+class ProactiveRunNowTool(FunctionTool[AstrAgentContext]):
+    """立刻再跑一次自己的节奏作业（相当于面板的「立即跑一次」）。"""
+
+    __pydantic_config__ = {"arbitrary_types_allowed": True}
+
+    plugin: Any = None
+    name: str = RUN_NOW_TOOL_NAME
+    description: str = (
+        "立刻再跑一次节奏作业（仅 dialogue/hobby）。用于『这轮该做的没做完、想马上接着做』；"
+        "会马上排一次到点事件，不是当前这轮继续。节流：10 分钟内最多一次。"
+    )
+    parameters: dict[str, Any] = field(
+        default_factory=lambda: {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "type": "string",
+                    "enum": ["dialogue", "hobby"],
+                    "description": "要立刻跑的节奏，默认 hobby。",
+                }
+            },
+            "required": [],
+        }
+    )
+
+    async def call(
+        self,
+        context: ContextWrapper[AstrAgentContext],
+        kind: str = "hobby",
+        **_: Any,
+    ) -> ToolExecResult:
+        result = await self.plugin.run_job_now(kind=kind, umo=_umo_of(context))
+        return str(result.get("text") or result.get("error") or "unknown")
 
 
 async def _schedule_via_plugin(
@@ -197,21 +284,20 @@ async def _schedule_via_plugin(
         return "error: 时间无法解析，请用 after='2m' 或 at='2026-11-18T09:30:00+08:00'"
 
     if kind == jobs_mod.KIND_HOBBY:
-        # 规则：创建新的爱好作业之前先写记忆（用模型给的总结；没给就用 intent 兜底）
-        text = (summary or intent or "").strip()
-        if text and plugin.settings.write_memory:
-            await plugin.write_memory_text(
-                umo,
-                text,
-                topics=["proactive_mind", "trigger:hobby", plugin.settings.hobby_memory_tag],
-                importance=plugin.settings.hobby_importance,
-                reason="创建爱好节奏前的本轮总结",
-            )
+        # 只排期：**不再顺手写记忆**。记忆只由她自己决定——
+        # 她觉得值得就显式调 memorize 工具（或让 decide 带 memory_text），
+        # 这里替她写会产生一堆 summary_quality=low 的流水账。
         result = await plugin.set_job_time(
             umo, jobs_mod.KIND_HOBBY, timeutil.iso(when), intent=intent or summary or None
         )
     elif kind == jobs_mod.KIND_DIALOGUE:
-        result = await plugin.set_job_time(umo, jobs_mod.KIND_DIALOGUE, timeutil.iso(when))
+        # 对话轮也接受 intent/note：含义是"下一轮打算说什么/做什么"，落进 dialogue.topic
+        result = await plugin.set_job_time(
+            umo,
+            jobs_mod.KIND_DIALOGUE,
+            timeutil.iso(when),
+            intent=(intent or note or None),
+        )
     else:
         item = await plugin.schedule_explicit(
             umo, when, (note or "临时提醒").strip(), created_by="pmind_wake"

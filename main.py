@@ -13,6 +13,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
+import re
+import urllib.request
 from collections.abc import AsyncGenerator
 from datetime import timedelta
 from pathlib import Path
@@ -26,20 +29,74 @@ from astrbot.core.config.astrbot_config import AstrBotConfig
 
 from .core import flow as flow_mod
 from .core import jobs as jobs_mod
+from .core import links
 from .core import timeutil, webapi
 from .core import toolbox
 from .core.decide import DecisionEngine
 from .core.scheduler import WakeScheduler
+from .core.aggregate import AggregateMixin
 from .core.settings import Settings
 from .core.state import StateStore
 from .core.memory import write_memory
-from .core.tools import ProactiveScheduleTool, ProactiveWakeTool
+from .core.tools import (
+    ProactiveRunNowTool,
+    ProactiveScheduleTool,
+    ProactiveStatusTool,
+    ProactiveWakeTool,
+)
 
 PLUGIN_NAME = "astrbot_plugin_proactive_mind"
 PLUGIN_VERSION = "0.5.1"
 
+_BV_RE = links.BV_RE
 
-class ProactiveMindPlugin(star.Star):
+
+def _extract_page_hint(text: str) -> int:
+    return links.extract_page_hint(text)
+
+
+def _extract_video_link(text: str) -> str:
+    return links.extract_video_link(text)
+
+
+def _aligned_hobby_watch(jobs: dict[str, Any]) -> str:
+    """投递前把三处对齐：intent 的 BV+P、watch_url、消息里的链接必须是同一个。
+
+    以她最新的 intent 为准（intent 里没有视频信息时才用 watch_url），
+    这样"注入的材料"和"她计划要跑的那一段"不会脱钩。
+    """
+    hobby = jobs.get("hobby") or {}
+    intent = str(hobby.get("intent") or "")
+    from_intent = _extract_video_link(intent)
+    watch = str(hobby.get("watch_url") or "").strip()
+    if not from_intent:
+        return watch
+    part = _extract_page_hint(intent)
+    if watch != from_intent:
+        hobby["watch_url"] = from_intent
+        hobby["watch_part"] = part or None
+        hobby["watch_from"] = "intent"
+    return from_intent
+
+
+def _sync_watch_from_plan(jobs: dict[str, Any], intent: str) -> bool:
+    """计划文本里写了 BV/分P 时，把目标视频同步过去（计划优先于旧设置）。"""
+    hobby = jobs.get("hobby") or {}
+    bv = links.extract_bv(intent or "")
+    part = links.extract_page_hint(intent or "")
+    if not bv and not part:
+        return False
+    if not bv:
+        bv = links.extract_bv(str(hobby.get("watch_url") or ""))
+    if not bv:
+        return False
+    hobby["watch_url"] = links.compose(bv, part)
+    hobby["watch_part"] = part or None
+    hobby["watch_from"] = "plan"
+    return True
+
+
+class ProactiveMindPlugin(AggregateMixin, star.Star):
     """主动心智插件主类。"""
 
     def __init__(self, context: star.Context, config: AstrBotConfig) -> None:
@@ -65,17 +122,32 @@ class ProactiveMindPlugin(star.Star):
 
         self._tasks: set[asyncio.Task] = set()
         self._debounce: dict[str, asyncio.Task] = {}
+        self._agg_init()
         self._initialized = False
         self._init_lock = asyncio.Lock()
         self._last_state_save = 0.0
         self._wake_tool_registered = False
 
         self._register_page_routes()
+        self._ensure_third_party_patches()
         self._create_task(self._bootstrap())
 
     # ------------------------------------------------------------------
     # 装配
     # ------------------------------------------------------------------
+    def _ensure_third_party_patches(self) -> None:
+        """给第三方插件打自愈补丁（LivingMemory 记忆加"距今多久"）。"""
+        try:
+            from .core.lm_patch import ensure_patched
+
+            result = ensure_patched(Path(__file__).resolve().parent.parent)
+            if result.get("changed"):
+                self.log.info(f"[proactive_mind] 已给 LivingMemory 记忆注入补上相对时间：{result.get('path')}")
+            elif not result.get("ok"):
+                self.log.debug(f"[proactive_mind] LivingMemory 补丁未生效：{result.get('reason')}")
+        except Exception as exc:  # pragma: no cover - 不能影响插件加载
+            self.log.warning(f"[proactive_mind] LivingMemory 补丁执行失败：{exc}")
+
     def _register_page_routes(self) -> None:
         for suffix, handler_name, methods, desc in webapi.ROUTES:
             handler = getattr(self.page_api, handler_name, None)
@@ -141,6 +213,9 @@ class ProactiveMindPlugin(star.Star):
                             f"[proactive_mind] 已恢复 {len(actions)} 个作业: {actions}"
                         )
                     self._auto_start_hobby()
+                    if self.settings.bili_auth_enable and not getattr(self, "_bili_auth_started", False):
+                        self._bili_auth_started = True
+                        self._create_task(self._bili_auth_loop())
                     await self.store.save()
                     await self._drain_stale_wake_events()
                 self._initialized = True
@@ -221,12 +296,35 @@ class ProactiveMindPlugin(star.Star):
         try:
             self.context.add_llm_tools(ProactiveWakeTool(plugin=self))
             self.context.add_llm_tools(ProactiveScheduleTool(plugin=self))
+            self.context.add_llm_tools(ProactiveStatusTool(plugin=self))
+            self.context.add_llm_tools(ProactiveRunNowTool(plugin=self))
             self._wake_tool_registered = True
             self.log.info(
-                "[proactive_mind] 已向主 Agent 暴露 pmind_wake / pmind_schedule（三类节奏都能排）"
+                "[proactive_mind] 已向主 Agent 暴露 pmind_wake / pmind_schedule / "
+                "pmind_status / pmind_run_now"
             )
         except Exception as exc:  # pragma: no cover
             self.log.error(f"[proactive_mind] 注册调度工具失败: {exc}")
+
+        try:
+            from .core.kb_tools import build_kb_tools
+
+            for tool in build_kb_tools(self):
+                self.context.add_llm_tools(tool)
+            self.log.info(
+                "[proactive_mind] 已暴露知识库工具: kb_list_docs, kb_upsert, kb_delete_doc"
+            )
+        except Exception as exc:  # pragma: no cover
+            self.log.warning(f"[proactive_mind] 注册知识库工具失败：{exc}")
+
+        try:
+            from .core.sd_tools import build_sd_tools
+
+            for tool in build_sd_tools(self):
+                self.context.add_llm_tools(tool)
+            self.log.info("[proactive_mind] 已暴露生图工具: sd_check, sd_models, sd_generate")
+        except Exception as exc:  # pragma: no cover
+            self.log.warning(f"[proactive_mind] 注册生图工具失败：{exc}")
 
     async def write_memory_text(
         self,
@@ -267,6 +365,12 @@ class ProactiveMindPlugin(star.Star):
     # ------------------------------------------------------------------
     # 事件入口
     # ------------------------------------------------------------------
+    @filter.event_message_type(filter.EventMessageType.ALL, priority=1)
+    async def aggregate_user_messages(self, event: AstrMessageEvent) -> None:
+        """连发聚合：缓冲 + 吞掉原始消息 + 窗口到期合成一条事件（只回一次）。"""
+        with contextlib.suppress(Exception):
+            await self._agg_capture(event)
+
     @filter.on_astrbot_loaded()
     async def on_astrbot_loaded(self) -> None:
         await self.ensure_initialized()
@@ -313,6 +417,22 @@ class ProactiveMindPlugin(star.Star):
         if output_hint:
             parts.append(output_hint.strip())
 
+        # B站登录失效：这是"只在视频轮才疼"的隐性故障，交给她顺口提醒主人
+        if self.settings.bili_auth_alert:
+            status = self.bili_status()
+            if status.get("checked_at") and not status.get("ok"):
+                reason = str(status.get("error") or "登录失效")
+                parts.append(
+                    f"【B站登录异常】{reason}：视频插件现在只能拿 480p。"
+                    "这轮顺口提一句，让主人重新扫码/更新 cookie，别自己重试到超时。"
+                )
+
+        # 爱好轮：额外注入"上一轮执行 + 爱好记忆 + 本轮要求"，让她知道这轮该干什么
+        if isinstance(wake_extra, dict) and str(wake_extra.get("kind") or "") == jobs_mod.KIND_HOBBY:
+            hobby_block = await self._build_hobby_block()
+            if hobby_block:
+                parts.insert(0, hobby_block)
+
         if not parts:
             return
         block = "\n\n【主动心智·输出约定】\n" + "\n".join(p for p in parts if p)
@@ -323,10 +443,143 @@ class ProactiveMindPlugin(star.Star):
                 container.append({"type": "text", "text": block, "_no_save": True})
                 appended = True
         if not appended:
+            # 兜底不碰 system_prompt（那是提示词缓存前缀），改追加一条临时上下文
             with contextlib.suppress(Exception):
-                prompt = getattr(req, "system_prompt", None) or ""
-                if "【主动心智·输出约定】" not in prompt:
-                    req.system_prompt = prompt + block
+                contexts = getattr(req, "contexts", None)
+                if isinstance(contexts, list):
+                    contexts.append({"role": "user", "content": block})
+                    appended = True
+
+    async def _build_hobby_block(self) -> str:
+        """拼「上一轮爱好 + 爱好记忆 + 本轮要求」三类信息（供爱好轮注入）。"""
+        lines: list[str] = ["【主动心智·爱好轮】"]
+
+        # ① 上一轮爱好执行情况
+        last = self._last_hobby_trace()
+        lines.append("")
+        if last:
+            started = str(last.get("started_at") or "")[5:16].replace("T", " ")
+            trigger = str(last.get("trigger") or "")
+            lines.append(f"■ 上一轮爱好（{started}｜{trigger} 触发）")
+            steps = last.get("steps") or []
+            if steps:
+                for step in steps[:6]:
+                    tool = str(step.get("tool") or "")
+                    args = step.get("args") if isinstance(step.get("args"), dict) else {}
+                    brief = ", ".join(f"{k}={v}" for k, v in list(args.items())[:3])
+                    result = str(step.get("result_preview") or "").splitlines()
+                    head = result[0][:90] if result else ""
+                    ok = "成功" if step.get("ok") else (
+                        f"失败（{step.get('error')}）" if step.get("error") else "失败"
+                    )
+                    lines.append(f"  执行：{tool}({brief}) → {ok}｜{head}")
+            else:
+                lines.append("  执行：（这轮没有调用工具）")
+            if last.get("message"):
+                lines.append(f"  结论：{str(last['message'])[:200]}")
+            outcome = last.get("memory") or {}
+            text = ""
+            if isinstance(outcome, dict):
+                text = str(outcome.get("result") or "")
+            if text:
+                lines.append(f"  记录：{text[:260]}")
+        else:
+            lines.append("■ 上一轮爱好：暂无记录（这是第一轮）")
+
+        # ② 爱好记忆
+        try:
+            from .core import memorydb
+
+            items, stats = await memorydb.read_hobby_memories(
+                self.settings, limit=self.settings.hobby_memory_count, log=self.log
+            )
+        except Exception as exc:  # pragma: no cover - 只读失败不影响主流程
+            items, stats = [], {"count": 0, "error": str(exc)}
+        lines.append("")
+        lines.append(
+            f"■ 爱好记忆（最近 {stats.get('count', 0)} 条，tag={self.settings.hobby_memory_tag}）"
+        )
+        if items:
+            lines.extend(memorydb.render_memories(items, max_chars=4000).splitlines())
+        else:
+            lines.append("  （暂无爱好记忆）")
+
+        # ③ 本轮要求（面板可改，可恢复默认）
+        hint = (self.settings.hobby_hint or "").strip()
+        if hint:
+            lines.append("")
+            lines.append(hint)
+        # ④ 自查与干预入口（固定提示，不可改）
+        lines.append("")
+        lines.append("■ 自查入口（随时可用）")
+        lines.append("・pmind_status(kind=\"hobby\")：看下一轮爱好排在什么时候、打算做什么、是否已终止")
+        lines.append("・发现时间或内容不对 → pmind_schedule(kind=\"hobby\", after/at=…, intent=…) 直接改")
+        lines.append('・这轮没做完、想马上接着做 → pmind_run_now(kind="hobby")（10 分钟节流）')
+        lines.append(
+            "・分P：视频插件只认 URL 里的 p 参数。要第几个P，就在计划里写明 P3 或直接给带 ?p=3 的链接"
+            '（写"看第3个P"也会被识别）；不写就默认第 1 个P。'
+        )
+        return "\n".join(lines)
+
+    def _last_hobby_trace(self) -> dict[str, Any] | None:
+        """取最近一条爱好轨迹（新的在前）。"""
+        with contextlib.suppress(Exception):
+            for trace in self.store.traces(30):
+                if str(trace.get("kind") or "") == jobs_mod.KIND_HOBBY:
+                    return trace
+        return None
+
+    def _stash_pending_reply(self, event, text: str, marker: str, *, from_think: bool) -> None:
+        """把"这轮她说了什么 + 标记"先存进会话，等 after_message_sent 来消费。
+
+        为什么需要：视频插件的 clean_video_delivery 会把整条回复清空，
+        消息就不会真的发出去 → after_message_sent 永不触发 → 标记丢了。
+        """
+        with contextlib.suppress(Exception):
+            umo = str(event.unified_msg_origin or "")
+            if not umo or not self.engine:
+                return
+            wake_extra = event.get_extra(self.PMIND_WAKE_EXTRA) or {}
+            kind = str(wake_extra.get("kind") or jobs_mod.KIND_DIALOGUE)
+            session = self.store.session(umo)
+            session["pending_reply"] = {
+                "text": str(text or "")[:600],
+                "marker": str(marker or "")[:300],
+                "kind": kind,
+                "from_think": bool(from_think),
+                "at": timeutil.now_iso(self.scheduler.tz),
+            }
+            self._create_task(self._fallback_record(umo, kind, str(marker or "")))
+
+    async def _fallback_record(self, umo: str, kind: str, marker: str) -> None:
+        """15 秒后检查：这轮如果还没记账（消息被清空/没发出去），就用暂存内容补记一次。"""
+        await asyncio.sleep(15)
+        try:
+            session = self.store.session(umo)
+            pending = session.get("pending_reply") or {}
+            if not pending or str(pending.get("marker") or "") != marker:
+                return  # 已被正常记账消费，或被更新的一轮覆盖
+            if not self.engine:
+                return
+            wake_id = str(session.get("last_wake_id") or "")
+            if session.get("wake_recorded_id") == wake_id and wake_id:
+                session["pending_reply"] = None
+                await self.store.save()
+                return
+            await self.engine.record_main_agent_reply(
+                umo,
+                kind=str(pending.get("kind") or kind),
+                text=str(pending.get("text") or ""),
+                marker=str(pending.get("marker") or ""),
+                note="回复被清空时的兜底记账",
+                marker_from_think=bool(pending.get("from_think")),
+            )
+            session["pending_reply"] = None
+            session["wake_recorded_id"] = wake_id
+            await self.store.save()
+            self.log.info("[proactive_mind] 兜底记账完成（原消息未发出去）")
+        except Exception as exc:  # pragma: no cover
+            self.log.warning(f"[proactive_mind] 兜底记账失败 {umo}: {exc}")
 
     @filter.on_llm_response(priority=100)
     async def strip_next_marker_on_response(self, event: AstrMessageEvent, resp) -> None:
@@ -335,6 +588,7 @@ class ProactiveMindPlugin(star.Star):
         比只做 ``on_decorating_result`` 更早：那时候文本已经进了结果链/历史，
         一旦装饰阶段没生效（分段插件先改写、流式拼接等），标记就会连同话题被发出去。
         """
+        self._log_pipeline_probe("on_llm_response", event, resp)
         if not self.settings.next_time_marker:
             return
         text = ""
@@ -344,6 +598,9 @@ class ProactiveMindPlugin(star.Star):
         if value:
             with contextlib.suppress(Exception):
                 event.set_extra("pmind_next_at", value)
+            # 兜底记账：视频插件的清理钩子会把她的整条回复清空 → after_message_sent 不触发，
+            # 这里先把"文本 + 标记"存下来，15 秒后如果仍没记账，就自己补一次。
+            self._stash_pending_reply(event, text, value, from_think=False)
         if cleaned != text:
             with contextlib.suppress(Exception):
                 resp.completion_text = cleaned
@@ -361,13 +618,42 @@ class ProactiveMindPlugin(star.Star):
             with contextlib.suppress(Exception):
                 event.set_extra("pmind_next_at", think_value)
                 event.set_extra("pmind_next_from_think", True)
+            self._stash_pending_reply(event, text, think_value, from_think=True)
             self.log.info(
                 f"[proactive_mind] 标记取自思考块：{think_value}（正文里没有）"
             )
 
+    def _log_pipeline_probe(self, stage: str, event, resp=None) -> None:
+        """诊断：她明明说了话却没发出去时，找准是哪一步把结果链丢了。"""
+        with contextlib.suppress(Exception):
+            chain_len = None
+            text_len = None
+            if resp is not None:
+                with contextlib.suppress(Exception):
+                    text_len = len(str(getattr(resp, "completion_text", "") or ""))
+                with contextlib.suppress(Exception):
+                    chain = getattr(resp, "result_chain", None)
+                    chain_len = len(getattr(chain, "chain", None) or [])
+            result = None
+            with contextlib.suppress(Exception):
+                result = event.get_result()
+            ev_chain = None
+            with contextlib.suppress(Exception):
+                ev_chain = len(getattr(result, "chain", None) or []) if result is not None else None
+            self.log.debug(
+                "[proactive_mind][probe] %s | text=%s chain=%s event_result=%s event_chain=%s"
+                % (stage, text_len, chain_len, "None" if result is None else "obj", ev_chain)
+            )
+
+    @filter.on_agent_done()
+    async def probe_agent_done(self, event: AstrMessageEvent, *args, **kwargs) -> None:
+        """诊断：agent 收尾时结果链还在不在。"""
+        self._log_pipeline_probe("on_agent_done", event)
+
     @filter.on_decorating_result()
     async def strip_next_time_marker(self, event: AstrMessageEvent) -> None:
         """把回复里的 [[pmind_next:...]] 抠掉，并把时间存进事件 extra 供后续使用。"""
+        self._log_pipeline_probe("on_decorating_result", event)
         if not self.settings.next_time_marker:
             return
         try:
@@ -428,11 +714,13 @@ class ProactiveMindPlugin(star.Star):
         with contextlib.suppress(Exception):
             platform_name = str(event.get_platform_name() or "")
         umo = str(getattr(event, "unified_msg_origin", "") or "")
-        if platform_name == "cron":
+        # 是否"我们自己投递的唤醒轮"：AstrBot 4.30 起唤醒事件打在真实平台名下
+        # （platform=aiocqhttp），不再有 platform == "cron"，所以按 extras 判定。
+        wake_extra = None
+        with contextlib.suppress(Exception):
+            wake_extra = event.get_extra(self.PMIND_WAKE_EXTRA)
+        if platform_name == "cron" or isinstance(wake_extra, dict):
             # 主 Agent 对我们投递的唤醒事件作出的回复：只记账（更新 job、清话题）
-            wake_extra = None
-            with contextlib.suppress(Exception):
-                wake_extra = event.get_extra(self.PMIND_WAKE_EXTRA)
             if isinstance(wake_extra, dict) and umo:
                 if not await self.ensure_initialized():
                     return
@@ -486,6 +774,9 @@ class ProactiveMindPlugin(star.Star):
                             note="主 Agent 到点发言后记账",
                             marker_from_think=marker_from_think,
                         )
+                    # 正常记账成功：清掉兜底暂存，避免 15 秒后重复记一次
+                    session_now["pending_reply"] = None
+                    session_now["wake_recorded_id"] = wake_id
             return
         umo = str(getattr(event, "unified_msg_origin", "") or "")
         if not umo:
@@ -578,9 +869,8 @@ class ProactiveMindPlugin(star.Star):
         existing = self._debounce.get(umo)
         if existing is not None and not existing.done():
             existing.cancel()
-        delay = float(
-            max(0, self.settings.debounce_seconds + self.settings.post_reply_delay_seconds)
-        )
+        # 连发合并在 capture 钩子里做完了，这里只需要等回复送达再记账
+        delay = float(max(0.0, self.settings.post_reply_delay_seconds))
 
         async def runner() -> None:
             try:
@@ -603,17 +893,21 @@ class ProactiveMindPlugin(star.Star):
 
         self._debounce[umo] = asyncio.create_task(runner())
 
-    async def _on_wake(self, umo: str, kind: str, temp_id: str | None) -> None:
+    async def _on_wake(
+        self, umo: str, kind: str, temp_id: str | None, *, force: bool = False
+    ) -> None:
         if not await self.ensure_initialized():
             return
-        # 对话 / 临时：交给主 Agent 走完整管线（含工具循环、人格、记忆、正则）
-        if kind in {jobs_mod.KIND_DIALOGUE, jobs_mod.KIND_TEMP}:
-            mode = (
-                self.settings.dialogue_execute
-                if kind == jobs_mod.KIND_DIALOGUE
-                else self.settings.temp_execute
-            )
-            if mode == "main_agent" and await self._deliver_wake(umo, kind, temp_id):
+        # 对话 / 临时 / 爱好：可交给主 Agent 走完整管线（含工具循环、人格、记忆、正则）
+        if kind in {jobs_mod.KIND_DIALOGUE, jobs_mod.KIND_TEMP, jobs_mod.KIND_HOBBY}:
+            mode = {
+                jobs_mod.KIND_DIALOGUE: self.settings.dialogue_execute,
+                jobs_mod.KIND_TEMP: self.settings.temp_execute,
+                jobs_mod.KIND_HOBBY: self.settings.hobby_execute,
+            }[kind]
+            if mode == "main_agent" and await self._deliver_wake(
+                umo, kind, temp_id, force=force
+            ):
                 return
         trigger = {
             jobs_mod.KIND_HOBBY: "hobby_cron",
@@ -647,7 +941,162 @@ class ProactiveMindPlugin(star.Star):
             )
         await self.store.save()
 
-    async def _deliver_wake(self, umo: str, kind: str, temp_id: str | None) -> bool:
+    async def _grace_hobby(self, umo: str, stamp: str) -> None:
+        """爱好轮没记账的兜底：宽限期后仍没排下一轮，就按爱好区间随机排一次。"""
+        grace = int(self.settings.provisional_grace_seconds)
+        if grace <= 0 or self.engine is None:
+            return
+        try:
+            await asyncio.sleep(grace)
+        except asyncio.CancelledError:
+            raise
+        session = self.store.session(umo)
+        if session.get("hobby_pending_at") != stamp:
+            return
+        jobs = jobs_mod.ensure_jobs(session)
+        if jobs["hobby"].get("next_at"):
+            return
+        trace = self.store.new_trace(umo, "hobby_grace", jobs_mod.KIND_HOBBY)
+        trace["reason"] = "爱好轮宽限期内没有记账，插件按爱好区间兜底排下一轮"
+        self.engine._schedule_hobby(
+            umo,
+            None,
+            trace,
+            now=timeutil.now(self.scheduler.tz),
+            intent=jobs["hobby"].get("intent") or "",
+        )
+        session["hobby_pending_at"] = None
+        trace["finished_at"] = timeutil.now_iso(self.scheduler.tz)
+        self.store.add_trace(trace)
+        with contextlib.suppress(Exception):
+            await self.store.save()
+        self.log.info(
+            f"[proactive_mind] 爱好轮兜底排程 {umo} → {trace.get('next_wake_at')}"
+        )
+
+    def _build_wake_event(
+        self, umo: str, message_session, message: str, wake_id: str, extras: dict[str, Any]
+    ):
+        """按当前 AstrBot 版本构造"到点到点唤醒事件"。
+
+        AstrBot 4.30 起 strbot.core.cron.events.CronMessageEvent 被移除，
+        改成 strbot.core.platform.agent_wakeup_event.AgentWakeupEvent；
+        这里两条路径都兼容，避免升级后静默投递失败。
+        """
+        errors: list[str] = []
+        # 新版本：AgentWakeupEvent（自己构造，才能带上我们的 extras）
+        try:
+            from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
+
+            platform = self.context.get_platform_inst(message_session.platform_id)
+            if platform is None:
+                raise RuntimeError(f"平台适配器 {message_session.platform_id!r} 不在线")
+            # admin 与 member 差别很大：shell/python 这类工具只给 admin；
+            # 由本插件代主人发起时按 synthetic_admin 决定身份（默认 admin）。
+            role = "admin" if self.settings.synthetic_admin else "member"
+            # source 必须是 plugin：AstrBot 4.30 对 source in ("cron","background_task")
+            # 的唤醒会把 emit_output 置 False —— 回复就永远不投递（也没 after_message_sent）。
+            event = AgentWakeupEvent(
+                context=self.context,
+                session=message_session,
+                platform_meta=platform.meta(),
+                prompt=message,
+                source="plugin",
+                source_id=PLUGIN_NAME,
+                role=role,
+            )
+            for key, value in extras.items():
+                event.set_extra(key, value)
+            event.is_wake = True
+            event.is_at_or_wake_command = True
+            return event
+        except Exception as exc:  # pragma: no cover - 版本差异
+            errors.append(f"AgentWakeupEvent: {exc}")
+        # 旧版本：CronMessageEvent
+        try:
+            from astrbot.core.cron.events import CronMessageEvent
+
+            event = CronMessageEvent(
+                context=self.context,
+                session=message_session,
+                message=message,
+                extras=extras,
+                message_type=message_session.message_type,
+            )
+            event.role = "admin" if self.settings.synthetic_admin else "member"
+            event.is_wake = True
+            event.is_at_or_wake_command = True
+            return event
+        except Exception as exc:  # pragma: no cover - 版本差异
+            errors.append(f"CronMessageEvent: {exc}")
+        raise RuntimeError("；".join(errors))
+
+    def _bili_status_path(self) -> Path:
+        return Path(self.data_dir) / "bili_auth.json"
+
+    def bili_status(self) -> dict[str, Any]:
+        """读最近一次 B 站登录检查结果（面板/提示词用）。"""
+        with contextlib.suppress(Exception):
+            return json.loads(self._bili_status_path().read_text(encoding="utf-8"))
+        return {}
+
+    async def _bili_auth_tick(self, *, auto_refresh: bool = True) -> dict[str, Any]:
+        from .core import bili_auth
+
+        status = await bili_auth.run_once(auto_refresh=auto_refresh)
+        status["interval_hours"] = int(self.settings.bili_auth_interval_hours)
+        with contextlib.suppress(Exception):
+            self._bili_status_path().write_text(
+                json.dumps(status, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+        if status.get("ok"):
+            if status.get("refreshed"):
+                self.log.info("[proactive_mind] B站登录已自动续期并写回 video_storyboard 配置")
+        else:
+            self.log.warning(
+                f"[proactive_mind] B站登录不可用：{status.get('error') or '未知原因'}（只影响视频清晰度）"
+            )
+        return status
+
+    async def _bili_auth_loop(self) -> None:
+        await asyncio.sleep(45)
+        while True:
+            if self.settings.bili_auth_enable:
+                with contextlib.suppress(Exception):
+                    await self._bili_auth_tick()
+            await asyncio.sleep(max(1, int(self.settings.bili_auth_interval_hours)) * 3600)
+
+    async def _postpone_blocked(
+        self,
+        umo: str,
+        kind: str,
+        temp_id: str | None,
+        session: dict[str, Any],
+        jobs: dict[str, Any],
+        seconds: int,
+    ) -> None:
+        """被投递闸门拦下时，把这次作业顺延一小段，别让 next_at 卡在过去。"""
+        target = timeutil.now(self.scheduler.tz) + timedelta(seconds=int(seconds))
+        try:
+            self.scheduler.set_wake(umo, target, kind=kind, temp_id=temp_id)
+        except Exception as exc:  # pragma: no cover
+            self.log.warning(f"[proactive_mind] 顺延失败 {umo}/{kind}: {exc}")
+            return
+        iso = timeutil.iso(target)
+        if kind == jobs_mod.KIND_TEMP and temp_id:
+            for item in jobs.get("temp") or []:
+                if item.get("id") == temp_id:
+                    item["next_at"] = iso
+                    break
+        else:
+            jobs[kind]["next_at"] = iso
+            if kind == jobs_mod.KIND_DIALOGUE:
+                session["next_wake_at"] = iso
+        await self.store.save()
+
+    async def _deliver_wake(
+        self, umo: str, kind: str, temp_id: str | None, *, force: bool = False
+    ) -> bool:
         """把"到点了"投递给主 Agent：构造 CronMessageEvent 放进事件队列。
 
         主 Agent 走完整 agent 管线：人格、LivingMemory 记忆召回、工具循环、正则分段。
@@ -656,24 +1105,34 @@ class ProactiveMindPlugin(star.Star):
         jobs = jobs_mod.ensure_jobs(session)
         topic = ""
         note = ""
+        link_hint = ""
         now_delivery = timeutil.now(self.scheduler.tz)
         # 去重闸门：距离上一次投递不到 guard 秒 → 认为是保底/重复 job，直接吞掉
         guard = int(self.settings.delivery_guard_seconds)
+        manual_at = timeutil.from_iso(session.get("manual_wake_at"))
+        manual = manual_at is not None and (now_delivery - manual_at).total_seconds() <= 180
         last_delivery = timeutil.from_iso(session.get("last_delivery_at"))
-        if guard > 0 and last_delivery is not None:
+        if guard > 0 and not force and not manual and last_delivery is not None:
             elapsed = (now_delivery - last_delivery).total_seconds()
             if 0 <= elapsed < guard:
+                wait = max(60, int(guard))
                 self.log.info(
                     f"[proactive_mind] 跳过本次唤醒：距上次投递仅 {int(elapsed)} 秒"
-                    f"（<{guard}s，疑似保底/重复 job）"
+                    f"（<{guard}s，疑似保底/重复 job）→ 顺延 {wait} 秒后再投递"
                 )
+                # 关键：不能只 return —— 否则这次作业的 next_at 会永远停在过去（看起来像"中断"）
+                await self._postpone_blocked(umo, kind, temp_id, session, jobs, wait)
                 return True
         if kind == jobs_mod.KIND_DIALOGUE:
             # 幂等：上一轮唤醒还没被处理完（pending 未清）时不再投递，
             # 否则会一次堆进多条唤醒事件，被管线依次执行、看起来像"连续提前说话"。
             pending_iso = session.get("wake_pending_at")
             pending_dt = timeutil.from_iso(pending_iso)
-            if pending_dt is not None and (now_delivery - pending_dt).total_seconds() < 1800:
+            if (
+                not force
+                and pending_dt is not None
+                and (now_delivery - pending_dt).total_seconds() < 1800
+            ):
                 self.log.info(
                     f"[proactive_mind] 跳过投递：上一轮唤醒（{pending_iso}）还在处理中"
                 )
@@ -682,7 +1141,7 @@ class ProactiveMindPlugin(star.Star):
             now = timeutil.now(self.scheduler.tz)
             existing = timeutil.from_iso(jobs["dialogue"].get("next_at"))
             has_future = existing is not None and existing > now + timedelta(seconds=60)
-            if has_future:
+            if has_future and not force:
                 # 已经有未来时间（她刚给过/已排好）：这次"到点"其实是旧的保底 job 迟到触发，
                 # 直接吞掉，不再唤醒主 Agent —— 否则就会"提前说话"。
                 self.log.info(
@@ -698,6 +1157,20 @@ class ProactiveMindPlugin(star.Star):
             session["wake_pending_at"] = timeutil.iso(now)
             if self.engine is not None and self.settings.provisional_enabled:
                 self._create_task(self._grace_pad(umo, session["wake_pending_at"]))
+        elif kind == jobs_mod.KIND_HOBBY:
+            if jobs["hobby"].get("cancelled"):
+                self.log.info(f"[proactive_mind] 跳过爱好唤醒：作业已取消 {umo}")
+                return True
+            # 爱好轮到点即消费；本轮她结束时要靠 [[pmind_next:…]] 重新排下一轮
+            topic = str(jobs["hobby"].get("intent") or "").strip()
+            link_hint = topic
+            jobs["hobby"]["next_at"] = None
+            jobs["hobby"]["last_started_at"] = timeutil.now_iso(self.scheduler.tz)
+            session["hobby_pending_at"] = timeutil.iso(now_delivery)
+            session["next_wake_at"] = None
+            # 她这轮如果彻底没出声（模型失败/空回复），宽限期后兜底排下一轮，避免断链
+            if self.engine is not None:
+                self._create_task(self._grace_hobby(umo, session["hobby_pending_at"]))
         else:
             item = jobs_mod.find_temp(jobs, temp_id or "") if temp_id else None
             if item is None and jobs["temp"]:
@@ -721,32 +1194,53 @@ class ProactiveMindPlugin(star.Star):
         session["last_wake_id"] = wake_id
         session["last_wake_recorded"] = False
         try:
-            from astrbot.core.cron.events import CronMessageEvent
             from astrbot.core.platform.message_session import MessageSession
 
             message_session = MessageSession.from_str(umo)
-            label = "对话节奏" if kind == jobs_mod.KIND_DIALOGUE else "临时提醒"
+            label = {
+                jobs_mod.KIND_DIALOGUE: "对话节奏",
+                jobs_mod.KIND_HOBBY: "爱好",
+            }.get(kind, "临时提醒")
             message = f"[系统唤醒] 主动心智·{label}到点"
             if note:
                 message += f"｜备注：{note}"
-            event = CronMessageEvent(
-                context=self.context,
-                session=message_session,
-                message=message,
-                extras={
-                    self.PMIND_WAKE_EXTRA: {
-                        "kind": kind,
-                        "topic": topic,
-                        "since": since,
-                        "note": note,
-                        "temp_id": temp_id or "",
-                        "wake_id": wake_id,
-                    }
-                },
-                message_type=message_session.message_type,
-            )
-            event.is_wake = True
-            event.is_at_or_wake_command = True
+            # 目标视频：只有爱好轮（或明确指向爱好的临时提醒）才带，
+            # 否则对话/普通临时提醒会被视频插件误当成"要解析视频"。
+            hobby_job = jobs.get(jobs_mod.KIND_HOBBY, {}) or {}
+            watch = _aligned_hobby_watch(jobs)
+            if watch and watch != str(hobby_job.get("watch_url") or "").strip():
+                self.log.info(f"[proactive_mind] 目标视频按 intent 对齐 → {watch}")
+            if kind == jobs_mod.KIND_HOBBY:
+                link = watch or _extract_video_link(f"{topic}\n{note}\n{link_hint}")
+            elif kind == jobs_mod.KIND_TEMP and any(
+                key in f"{note}" for key in ("爱好", "hobby", "分P", "看番", "run_now")
+            ):
+                link = watch
+            else:
+                link = ""
+            part = int(hobby_job.get("watch_part") or 0)
+            if link and part > 1 and "?p=" not in link:
+                bv = _BV_RE.search(link)
+                if bv:
+                    link = f"https://www.bilibili.com/video/{bv.group(0)}/?p={part}"
+            # 一致性硬校验：消息里的 BV+P 必须和 intent 的一致，否则重排成同一个
+            intent_link = _extract_video_link(str(hobby_job.get("intent") or ""))
+            if link and intent_link and link != intent_link:
+                link = intent_link
+                self.log.info(f"[proactive_mind] 目标视频与 intent 不一致，改用 intent 的 → {link}")
+            if link:
+                message += f"\n目标视频：{link}"
+            extras = {
+                self.PMIND_WAKE_EXTRA: {
+                    "kind": kind,
+                    "topic": topic,
+                    "since": since,
+                    "note": note,
+                    "temp_id": temp_id or "",
+                    "wake_id": wake_id,
+                }
+            }
+            event = self._build_wake_event(umo, message_session, message, wake_id, extras)
         except Exception as exc:  # pragma: no cover
             self.log.error(f"[proactive_mind] 构造唤醒事件失败 {umo}/{kind}: {exc}")
             return False
@@ -758,6 +1252,7 @@ class ProactiveMindPlugin(star.Star):
             self.log.error(f"[proactive_mind] 投递唤醒事件失败 {umo}/{kind}: {exc}")
             return False
         session["last_delivery_at"] = timeutil.iso(now_delivery)
+        session["manual_wake_at"] = None
         # 立刻落盘：否则插件重载时 store.load() 会把这次投递记录回滚成旧值
         with contextlib.suppress(Exception):
             await self.store.save()
@@ -820,6 +1315,11 @@ class ProactiveMindPlugin(star.Star):
         jobs = jobs_mod.ensure_jobs(session)
         if kind == jobs_mod.KIND_DIALOGUE:
             jobs["dialogue"]["cancelled"] = False
+            if intent:
+                # 对话 job 的"下轮计划"就是 topic：让她能改写，不再只认回复里的标记
+                jobs["dialogue"]["topic"] = str(intent)[:120]
+                jobs["dialogue"]["topic_at"] = timeutil.iso(now)
+                jobs["dialogue"]["topic_from"] = "tool"
             target = self.engine._schedule_dialogue(
                 umo, timeutil.iso(parsed), {"errors": [], "warnings": []}, now=now, bypass_limit=True
             )
@@ -868,17 +1368,198 @@ class ProactiveMindPlugin(star.Star):
         await self.store.save()
         return {"ok": True, "temp_id": temp_id, "next_at": timeutil.iso(actual), "human": timeutil.human(actual)}
 
-    async def cancel_job(self, umo: str, kind: str | None, temp_id: str | None = None) -> dict[str, Any]:
+    async def resolve_short_link(self, url: str) -> str:
+        """把 b23.tv 短链展开成真实链接（失败就原样返回）。"""
+        url = (url or "").strip()
+        if not url or "b23.tv" not in url:
+            return url
+        def _fetch() -> str:
+            req = urllib.request.Request(
+                url, method="GET", headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
+            )
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                return str(resp.geturl() or url)
+        try:
+            return await asyncio.to_thread(_fetch)
+        except Exception as exc:  # pragma: no cover
+            self.log.warning(f"[proactive_mind] 短链展开失败 {url}: {exc}")
+            return url
+
+    async def prepare_watch_url(self, raw: str, part: int = 0) -> tuple[str, int, str]:
+        """把用户/她自己给的链接整理成插件能认的形态：BV + ?p=N。"""
+        raw = (raw or "").strip()
+        if not raw:
+            return "", 0, ""
+        target = await self.resolve_short_link(raw)
+        bv = _BV_RE.search(target or raw)
+        page = max(0, int(part or 0)) or _extract_page_hint(raw) or _extract_page_hint(target)
+        note = ""
+        if not bv:
+            return raw, 0, "没识别出 BV 号，已按原样保存"
+        if part and page != part:
+            page = part
+        url = f"https://www.bilibili.com/video/{bv.group(0)}/"
+        if page > 1:
+            url += f"?p={page}"
+            note = f"已定位到 P{page}"
+        elif part == 0 and page == 0:
+            note = "没写分P，默认 P1"
+        if target != raw and "b23.tv" in raw:
+            note = (note + "；" if note else "") + "短链已展开为 BV 链接"
+        return url, page, note
+
+    async def job_status(self, kind: str = "all", umo: str = "") -> dict[str, Any]:
+        """给 pmind_status 工具用：把当前作业状态写成一段人话。"""
+        if not await self.ensure_initialized():
+            return {"ok": False, "error": "插件未就绪"}
+        umo = umo or next(iter(self.store.all_sessions() or {}), "")
+        if not umo:
+            return {"ok": False, "error": "还没有会话"}
+        session = self.store.session(umo)
+        jobs = jobs_mod.ensure_jobs(session)
+        wanted = [kind] if kind in {"dialogue", "hobby"} else list(jobs_mod.KINDS)
+        lines: list[str] = []
+        for name in wanted:
+            data = jobs.get(name) or {}
+            if name == jobs_mod.KIND_TEMP:
+                items = jobs_mod.sort_temp(jobs)
+                if not items:
+                    continue
+                lines.append(f"・临时提醒 {len(items)} 条：")
+                for item in items[:5]:
+                    when = timeutil.from_iso(item.get("next_at"))
+                    lines.append(f"    - {timeutil.human(when)}｜{item.get('note') or ''}")
+                continue
+            when = timeutil.from_iso(data.get("next_at"))
+            label = jobs_mod.KIND_LABELS.get(name, name)
+            if data.get("cancelled"):
+                lines.append(f"・{label}：已终止（不会自动排程）")
+                continue
+            if when is None:
+                lines.append(f"・{label}：未安排（你下次说话 / 手动启动后会重排）")
+            else:
+                lines.append(f"・{label}：下次 {timeutil.human(when)}（{timeutil.iso(when)}）")
+            intent = str(data.get("intent") or data.get("topic") or "").strip()
+            if intent:
+                lines.append(f"    下轮计划：{intent[:400]}")
+            lines.append(
+                f"    已跑 {int(data.get('runs') or 0)} 轮，排程 {int(data.get('scheduled') or 0)} 次"
+            )
+        if not lines:
+            return {"ok": True, "text": "（当前没有作业）"}
+        return {"ok": True, "text": "\n".join(lines)}
+
+    async def advance_job(
+        self, umo: str, kind: str, umo_override: str = "", lead_seconds: int = 2
+    ) -> dict[str, Any]:
+        """把某类作业的下次时间提前到现在——之后完全按"到点触发"走，不绕过任何闸门。"""
+        if not await self.ensure_initialized():
+            return {"ok": False, "error": "插件未就绪"}
+        if kind not in {jobs_mod.KIND_DIALOGUE, jobs_mod.KIND_HOBBY}:
+            return {"ok": False, "error": "kind 只能是 dialogue/hobby"}
+        umo = umo or umo_override or next(iter(self.store.all_sessions() or {}), "")
+        if not umo:
+            return {"ok": False, "error": "还没有会话"}
+        session = self.store.session(umo)
+        jobs = jobs_mod.ensure_jobs(session)
+        if jobs[kind].get("cancelled"):
+            return {"ok": False, "error": "作业已终止，请先重新启动"}
+        target = timeutil.now(self.scheduler.tz) + timedelta(seconds=max(1, int(lead_seconds)))
+        try:
+            actual = self.scheduler.set_wake(umo, target, kind=kind)
+        except Exception as exc:  # pragma: no cover
+            self.log.error(f"[proactive_mind] 提前触发失败 {umo}/{kind}: {exc}")
+            return {"ok": False, "error": f"排程失败：{exc}"}
+        jobs[kind]["next_at"] = timeutil.iso(actual)
+        if kind == jobs_mod.KIND_DIALOGUE:
+            session["next_wake_at"] = timeutil.iso(actual)
+        session["manual_wake_at"] = timeutil.iso(timeutil.now(self.scheduler.tz))
+        await self.store.save()
+        label = jobs_mod.KIND_LABELS.get(kind, kind)
+        self.log.info(
+            f"[proactive_mind] 面板提前触发 {umo}/{kind} → {timeutil.human(actual)}（到点后按正常流程投递）"
+        )
+        return {
+            "ok": True,
+            "next_at": timeutil.iso(actual),
+            "human": timeutil.human(actual),
+            "text": f"已把{label}的下次时间提前到 {timeutil.human(actual)}，2 秒后按正常到点流程触发。",
+        }
+
+    async def run_job_now(self, kind: str = jobs_mod.KIND_HOBBY, umo: str = "") -> dict[str, Any]:
+        """给 pmind_run_now 工具 / 面板用：马上排一次到点事件（10 分钟节流）。"""
+        if not await self.ensure_initialized():
+            return {"ok": False, "error": "插件未就绪", "text": "error: 插件未就绪"}
+        if kind not in {jobs_mod.KIND_DIALOGUE, jobs_mod.KIND_HOBBY}:
+            return {"ok": False, "error": "kind 只能是 dialogue/hobby", "text": "error: kind 只能是 dialogue/hobby"}
+        umo = umo or next(iter(self.store.all_sessions() or {}), "")
+        if not umo:
+            return {"ok": False, "error": "还没有会话", "text": "error: 还没有会话"}
+        session = self.store.session(umo)
+        jobs = jobs_mod.ensure_jobs(session)
+        if jobs[kind].get("cancelled"):
+            return {
+                "ok": False,
+                "error": "作业已终止",
+                "text": f"error: {jobs_mod.KIND_LABELS.get(kind, kind)}已终止，请先重新启动",
+            }
+        now = timeutil.now(self.scheduler.tz)
+        last = timeutil.from_iso(session.get("last_run_now_at"))
+        if last is not None and (now - last).total_seconds() < 600:
+            wait = int(600 - (now - last).total_seconds())
+            return {
+                "ok": False,
+                "error": "too_soon",
+                "text": f"error: 刚跑过，{wait} 秒后再试（10 分钟节流）",
+            }
+        target = now + timedelta(seconds=5)
+        try:
+            actual = self.scheduler.set_wake(umo, target, kind=kind)
+        except Exception as exc:  # pragma: no cover
+            self.log.error(f"[proactive_mind] 立即跑一次失败 {umo}/{kind}: {exc}")
+            return {"ok": False, "error": str(exc), "text": f"error: 排程失败：{exc}"}
+        jobs[kind]["next_at"] = timeutil.iso(actual)
+        if kind == jobs_mod.KIND_DIALOGUE:
+            session["next_wake_at"] = timeutil.iso(actual)
+        session["last_run_now_at"] = timeutil.iso(now)
+        session["manual_wake_at"] = timeutil.iso(now)
+        await self.store.save()
+        label = jobs_mod.KIND_LABELS.get(kind, kind)
+        self.log.info(f"[proactive_mind] 立即跑一次 {umo}/{kind} → {timeutil.iso(actual)}")
+        return {
+            "ok": True,
+            "next_at": timeutil.iso(actual),
+            "text": f"已排定：{label} 5 秒后立刻跑一次（本轮结束后触发）。",
+        }
+    async def cancel_job(
+        self,
+        umo: str,
+        kind: str | None,
+        temp_id: str | None = None,
+        *,
+        once: bool = False,
+    ) -> dict[str, Any]:
+        """终止 / 仅取消本次。
+
+        - ``once=False``（默认）：**终止**，``cancelled=True``，直到手动重新启用
+        - ``once=True``：只取消这一次排程（清 next_at 与话题），作业保持可用，
+          用户下次发言时会自动重新排下一轮
+        """
         if not await self.ensure_initialized():
             return {"ok": False, "error": "not_ready"}
         session = self.store.session(umo)
         jobs = jobs_mod.ensure_jobs(session)
         if kind is None:
             self.scheduler.cancel(umo, kind=None)
-            jobs["dialogue"]["cancelled"] = True
-            jobs["hobby"]["cancelled"] = True
+            if not once:
+                jobs["dialogue"]["cancelled"] = True
+                jobs["hobby"]["cancelled"] = True
             jobs["dialogue"]["next_at"] = None
             jobs["hobby"]["next_at"] = None
+            if once:
+                jobs["dialogue"]["topic"] = None
+                jobs["dialogue"]["topic_at"] = None
+                jobs["dialogue"]["topic_from"] = None
             jobs["temp"] = []
             session["next_wake_at"] = None
         elif kind == jobs_mod.KIND_TEMP:
@@ -890,13 +1571,51 @@ class ProactiveMindPlugin(star.Star):
             ]
         else:
             self.scheduler.cancel(umo, kind=kind)
-            jobs[kind]["cancelled"] = True
+            if not once:
+                jobs[kind]["cancelled"] = True
             jobs[kind]["next_at"] = None
+            if once:
+                # 只取消本次：话题一起清掉，免得视图里挂着过期话题
+                jobs[kind]["topic"] = None
+                jobs[kind]["topic_at"] = None
+                jobs[kind]["topic_from"] = None
             if kind == jobs_mod.KIND_DIALOGUE:
                 session["next_wake_at"] = None
-        session["last_error"] = "cancelled_by_user"
+        session["last_error"] = "skipped_once_by_user" if once else "cancelled_by_user"
         await self.store.save()
-        return {"ok": True}
+        return {"ok": True, "once": once}
+
+    async def resume_job(self, umo: str, kind: str) -> dict[str, Any]:
+        """重新启用被终止的作业（对话按用户消息节奏，爱好按爱好区间随机排一次）。"""
+        if not await self.ensure_initialized() or self.engine is None:
+            return {"ok": False, "error": "not_ready"}
+        if kind not in {jobs_mod.KIND_DIALOGUE, jobs_mod.KIND_HOBBY}:
+            return {"ok": False, "error": "kind 只能是 dialogue/hobby"}
+        session = self.store.session(umo)
+        jobs = jobs_mod.ensure_jobs(session)
+        jobs[kind]["cancelled"] = False
+        session["last_error"] = None
+        trace = self.store.new_trace(umo, "resume", kind)
+        trace["reason"] = "用户在面板重新启用了作业"
+        now = timeutil.now(self.scheduler.tz)
+        if kind == jobs_mod.KIND_DIALOGUE:
+            self.engine._schedule_dialogue(
+                umo, None, trace, now=now, bypass_limit=True
+            )
+        else:
+            self.engine._schedule_hobby(
+                umo, None, trace, now=now, intent=jobs["hobby"].get("intent") or "",
+                bypass_limit=True,
+            )
+        trace["finished_at"] = timeutil.now_iso(self.scheduler.tz)
+        self.store.add_trace(trace)
+        await self.store.save()
+        return {
+            "ok": True,
+            "kind": kind,
+            "next_at": jobs[kind].get("next_at"),
+            "human": timeutil.human(timeutil.from_iso(jobs[kind].get("next_at"))),
+        }
 
     # ------------------------------------------------------------------
     # 配置保存

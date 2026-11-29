@@ -1,0 +1,346 @@
+"""让她自己生图：直接调 Stable Diffusion WebUI 的 HTTP API。
+
+为什么不走 astrbot_plugin_SDGen：那个插件只注册了 `/sd` 系列**用户命令**，
+没有 `add_llm_tools`，主 Agent 根本调不到。这里补一层工具：
+
+* ``sd_check``    —— 看 WebUI 是否在跑、当前模型、默认尺寸
+* ``sd_generate`` —— 文生图，存到工作区 ``sd/`` 下，返回文件路径
+* ``sd_models``   —— 列出可用 checkpoint（方便她换模型）
+
+默认参数针对 waiNSFWIllustrious（SDXL 系）：832×1216 / 24 步 / CFG 6 / Euler a。
+失败一律返回 ``error: …``，不抛异常。
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import time
+from dataclasses import field
+from pathlib import Path
+from typing import Any
+
+import aiohttp
+from pydantic.dataclasses import dataclass
+
+from astrbot.api import logger
+from astrbot.core.agent.run_context import ContextWrapper
+from astrbot.core.agent.tool import FunctionTool, ToolExecResult
+from astrbot.core.astr_agent_context import AstrAgentContext
+
+WEBUI = os.environ.get("SD_WEBUI_URL", "http://127.0.0.1:7860")
+DEFAULT_POSITIVE = (
+    "masterpiece, best quality, amazing quality, very aesthetic, absurdres"
+)
+DEFAULT_NEGATIVE = (
+    "worst quality, low quality, bad anatomy, bad hands, extra digits, fewer digits, "
+    "watermark, signature, text, censored, mosaic censoring, bar censor, deformed, "
+    "mutated, extra limbs, blurry"
+)
+DEFAULT_SIZE = (832, 1216)
+OUTPUT_DIR = Path(
+    r"C:\Users\friphoe\.astrbot_launcher\instances\38a1aa0f-3b12-4e5e-88cf-d7295c3f3d26"
+    r"\core\data\workspaces\_AB_FriendMessage_1031998556\sd"
+)
+
+
+def _vision_provider_id(context: Any) -> str:
+    """取 AstrBot 配的看图模型（provider_settings.default_image_caption_provider_id）。"""
+    import os
+
+    override = os.environ.get("SD_VISION_PROVIDER", "").strip()
+    if override:
+        return override
+    try:
+        cfg = context.get_config() if hasattr(context, "get_config") else None
+    except Exception:
+        cfg = None
+    try:
+        if cfg is None:
+            if hasattr(context, "get_config") and callable(context.get_config):
+                cfg = context.get_config()
+    except Exception:
+        cfg = None
+    try:
+        settings = (cfg or {}).get("provider_settings") or {}
+        provider = str(settings.get("default_image_caption_provider_id") or "").strip()
+        if provider:
+            return provider
+    except Exception:
+        pass
+    return "deepseek/deepseek-flash"
+
+
+async def _describe_image(plugin: Any, path: Path, question: str = "") -> str:
+    """把图片喂给多模态模型，拿回文字描述（这样她才"看得见"自己出的图）。"""
+    context = getattr(plugin, "context", None)
+    if context is None:
+        return ""
+    provider = _vision_provider_id(context)
+    prompt = question.strip() or (
+        "客观描述这张图：人物外貌（发色、肤色、体型）、是否穿着衣物、姿态、场景、画风；"
+        "顺带指出明显瑕疵（多余手指、肢体错位、模糊）。不要评价、不要揣测作者意图。"
+    )
+    try:
+        resp = await context.llm_generate(
+            chat_provider_id=provider,
+            prompt=prompt,
+            image_urls=[str(path)],
+            system_prompt="你是图像检查器，只做客观描述，输出中文，不超过 180 字。",
+        )
+        return str(getattr(resp, "completion_text", "") or "").strip()
+    except Exception as exc:  # pragma: no cover
+        logger.warning(f"[proactive_mind] 看图失败：{exc}")
+        return ""
+
+
+def _self_check_enabled(plugin: Any) -> bool:
+    """读 mind.sd_self_check；拿不到设置时默认开启。"""
+    try:
+        settings = getattr(plugin, "settings", None)
+        return bool(getattr(settings, "sd_self_check", True))
+    except Exception:
+        return True
+
+
+async def _post(path: str, payload: dict[str, Any] | None = None, timeout: int = 900):
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout)) as s:
+            async with s.post(WEBUI + path, json=payload or {}) as resp:
+                body = await resp.text()
+                if resp.status != 200:
+                    return False, f"HTTP {resp.status}: {body[:300]}"
+                return True, json.loads(body)
+    except Exception as exc:
+        return False, f"{type(exc).__name__}: {exc}"
+
+
+async def _get(path: str, timeout: int = 30):
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout)) as s:
+            async with s.get(WEBUI + path) as resp:
+                if resp.status != 200:
+                    return False, f"HTTP {resp.status}"
+                return True, await resp.json()
+    except Exception as exc:
+        return False, f"{type(exc).__name__}: {exc}"
+
+
+@dataclass
+class SdCheckTool(FunctionTool[AstrAgentContext]):
+    """看生图服务状态。"""
+
+    __pydantic_config__ = {"arbitrary_types_allowed": True}
+
+    plugin: Any = None
+    name: str = "sd_check"
+    description: str = "检查本地 Stable Diffusion WebUI 是否可用，并返回当前模型与默认出图尺寸。"
+    parameters: dict[str, Any] = field(
+        default_factory=lambda: {"type": "object", "properties": {}, "required": []}
+    )
+
+    async def call(self, context: ContextWrapper[AstrAgentContext], **_: Any) -> ToolExecResult:
+        ok, opts = await _get("/sdapi/v1/options")
+        if not ok:
+            return f"error: 生图服务没起来（{WEBUI}）：{opts}。需要先在 WebUI 里带 --api 启动。"
+        return (
+            f"生图服务可用：{WEBUI}｜当前模型 {opts.get('sd_model_checkpoint')}"
+            f"｜默认 {DEFAULT_SIZE[0]}×{DEFAULT_SIZE[1]}"
+        )
+
+
+@dataclass
+class SdModelsTool(FunctionTool[AstrAgentContext]):
+    """列出可用模型。"""
+
+    __pydantic_config__ = {"arbitrary_types_allowed": True}
+
+    plugin: Any = None
+    name: str = "sd_models"
+    description: str = "列出 WebUI 里可用的 Stable Diffusion 模型（checkpoint）标题。"
+    parameters: dict[str, Any] = field(
+        default_factory=lambda: {"type": "object", "properties": {}, "required": []}
+    )
+
+    async def call(self, context: ContextWrapper[AstrAgentContext], **_: Any) -> ToolExecResult:
+        ok, data = await _get("/sdapi/v1/sd-models")
+        if not ok:
+            return f"error: 取不到模型列表：{data}"
+        titles = [str(item.get("title")) for item in data or []][:20]
+        return "可用模型：" + "；".join(titles)
+
+
+@dataclass
+class SdGenerateTool(FunctionTool[AstrAgentContext]):
+    """文生图。"""
+
+    __pydantic_config__ = {"arbitrary_types_allowed": True}
+
+    plugin: Any = None
+    name: str = "sd_generate"
+    description: str = (
+        "用本地 Stable Diffusion 画一张图，并直接把图片发给主人（同时存到工作区 sd/）。这是唯一能发图给主人的生图工具。"
+        "prompt 用英文 danbooru 标签最准（例：1girl, solo, blue hair, chubby, nude）。"
+        "想画她自己或某个角色时，把外貌特征写进 prompt。"
+    )
+    parameters: dict[str, Any] = field(
+        default_factory=lambda: {
+            "type": "object",
+            "properties": {
+                "prompt": {"type": "string", "description": "正面提示词（英文标签，逗号分隔）"},
+                "negative_prompt": {"type": "string", "description": "负面提示词，留空用默认"},
+                "width": {"type": "integer", "description": f"宽，默认 {DEFAULT_SIZE[0]}"},
+                "height": {"type": "integer", "description": f"高，默认 {DEFAULT_SIZE[1]}"},
+                "steps": {"type": "integer", "description": "步数，默认 24"},
+                "cfg": {"type": "number", "description": "CFG，默认 6"},
+                "sampler": {"type": "string", "description": "采样器，默认 Euler a"},
+                "seed": {"type": "integer", "description": "随机种子，-1 表示随机"},
+            },
+            "required": ["prompt"],
+        }
+    )
+
+    async def call(
+        self,
+        context: ContextWrapper[AstrAgentContext],
+        prompt: str = "",
+        negative_prompt: str = "",
+        width: int = 0,
+        height: int = 0,
+        steps: int = 0,
+        cfg: float = 0.0,
+        sampler: str = "",
+        seed: int = -1,
+        **_: Any,
+    ) -> ToolExecResult:
+        if not prompt.strip():
+            return "error: prompt 不能为空"
+        payload = {
+            "prompt": f"{prompt.strip()}, {DEFAULT_POSITIVE}",
+            "negative_prompt": negative_prompt.strip() or DEFAULT_NEGATIVE,
+            "width": int(width or DEFAULT_SIZE[0]),
+            "height": int(height or DEFAULT_SIZE[1]),
+            "steps": int(steps or 24),
+            "cfg_scale": float(cfg or 6.0),
+            "sampler_name": sampler or "Euler a",
+            "seed": int(seed if seed is not None else -1),
+            "batch_size": 1,
+            "n_iter": 1,
+        }
+        started = time.time()
+        ok, data = await _post("/sdapi/v1/txt2img", payload)
+        if not ok:
+            return f"error: 出图失败：{data}"
+        images = data.get("images") or []
+        if not images:
+            return "error: 服务没有返回图片"
+        OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+        target = OUTPUT_DIR / f"sd_{time.strftime('%Y%m%d-%H%M%S')}.png"
+        try:
+            target.write_bytes(base64.b64decode(images[0].split(",", 1)[-1]))
+        except Exception as exc:
+            return f"error: 存图失败：{exc}"
+        info = {}
+        try:
+            info = json.loads(data.get("info") or "{}")
+        except Exception:
+            pass
+        logger.info(f"[proactive_mind] sd_generate 完成：{target} seed={info.get('seed')}")
+
+        # 自己把图发出去（工具返回值只是文本，图片必须走事件发送）
+        sent = await _send_image(context, target)
+        # 用多模态模型回读一眼（可在面板/配置里关掉 mind.sd_self_check）
+        look = ""
+        if _self_check_enabled(self.plugin):
+            look = await _describe_image(self.plugin, target)
+        else:
+            look = "（自检已关闭：只看得到文件路径，画面内容需要自己用 sd_look 看）"
+        head = (
+            f"出图完成（{time.time() - started:.0f}s，seed={info.get('seed')}）：{target}"
+            + ("（已直接发给主人）" if sent else "（发送失败，只拿到文件路径）")
+        )
+        if look:
+            head += (
+                f"\\n【画面自检】{look}"
+                if not look.startswith("（自检已关闭")
+                else f"\\n{look}"
+            )
+        return head
+
+
+async def _send_image(context: Any, path: Path) -> bool:
+    """尝试通过当前会话把图片发给用户。"""
+    event = None
+    for attr in ("context", "event"):
+        try:
+            inner = getattr(getattr(context, attr, None), "event", None)
+            if inner is not None:
+                event = inner
+                break
+        except Exception:
+            continue
+    if event is None:
+        return False
+    try:
+        from astrbot.core.message.components import Image
+        from astrbot.core.message.message_event_result import MessageChain
+
+        chain = MessageChain([Image.fromFileSystem(str(path))])
+        await event.send(chain)
+        return True
+    except Exception as exc:  # pragma: no cover - 平台差异
+        logger.warning(f"[proactive_mind] sd_generate 发图失败：{exc}")
+        return False
+
+
+@dataclass
+class SdLookTool(FunctionTool[AstrAgentContext]):
+    """让多模态模型看一眼某张图。"""
+
+    __pydantic_config__ = {"arbitrary_types_allowed": True}
+
+    plugin: Any = None
+    name: str = "sd_look"
+    description: str = (
+        "把本地图片交给看图模型，返回客观描述（人物外貌/是否穿衣/姿态/场景/瑕疵）。"
+        "自己刚生成的图想确认效果、或想看清主人发的图时用。"
+    )
+    parameters: dict[str, Any] = field(
+        default_factory=lambda: {
+            "type": "object",
+            "properties": {
+                "image_path": {"type": "string", "description": "图片绝对路径"},
+                "question": {"type": "string", "description": "想问的具体问题，留空则做整体描述"},
+            },
+            "required": ["image_path"],
+        }
+    )
+
+    async def call(
+        self,
+        context: ContextWrapper[AstrAgentContext],
+        image_path: str = "",
+        question: str = "",
+        **_: Any,
+    ) -> ToolExecResult:
+        path = Path(str(image_path or "").strip())
+        if not path.is_file():
+            return f"error: 图片不存在：{image_path}"
+        text = await _describe_image(self.plugin, path, question)
+        if not text:
+            return "error: 看图失败（没有视觉模型或调用出错）"
+        return text
+
+
+def build_sd_tools(plugin: Any) -> list[Any]:
+    """按开关决定要不要暴露看图工具（关掉 mind.sd_self_check 时连 sd_look 一起不注册，
+    省掉工具 schema 与识图 token）。"""
+    tools: list[Any] = [
+        SdCheckTool(plugin=plugin),
+        SdModelsTool(plugin=plugin),
+        SdGenerateTool(plugin=plugin),
+    ]
+    if _self_check_enabled(plugin):
+        tools.append(SdLookTool(plugin=plugin))
+    return tools

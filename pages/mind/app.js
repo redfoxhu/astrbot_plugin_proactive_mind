@@ -110,8 +110,8 @@
 
   function jobBadge(job, label) {
     if (!job) return "";
-    if (job.cancelled) return '<span class="badge warn">' + label + "：已取消</span>";
-    if (!job.next_at) return '<span class="badge">' + label + "：未安排</span>";
+    // 没有下次时间：不显示绿色节奏行（取消本次 / 已终止都静默）
+    if (!job.next_at) return "";
     return (
       '<span class="badge ok">' + label + "：" + esc(job.human) +
       "（还有 " + humanCountdown(job.countdown) + "）</span>"
@@ -161,12 +161,25 @@
     setValue("cfg-mem-mode", s.memory_mode || "tool");
   }
 
+  function sourceBadge(from) {
+    // 话题/计划来自哪里：标记 / 工具 / 面板
+    var map = {
+      marker: ["标记", "由她回复里的 [[pmind_next:…|话题]] 写入"],
+      tool: ["工具", "由 pmind_schedule 写入"],
+      hobby_marker: ["爱好轮合并", "爱好轮结尾的标记合并进对话话题"],
+      panel: ["面板", "由面板写入"],
+    };
+    var hit = map[from];
+    if (!hit) return "";
+    return ' <span class="badge" title="' + esc(hit[1]) + '">来源：' + esc(hit[0]) + "</span>";
+  }
+
   function renderDialogueTopic(session) {
     var dialogue = session.dialogue || {};
     var topic = dialogue.topic ? String(dialogue.topic) : "";
     var provisional = dialogue.provisional ? "（保底时间，等她回复后覆盖）" : "";
     var line = topic
-      ? '<div class="meta">下次话题：' + esc(topic) + "（用户一说话即作废）</div>"
+      ? '<div class="meta">下次话题：' + esc(topic) + "（用户一说话即作废）" + sourceBadge(dialogue.topic_from) + "</div>"
       : '<div class="meta">下次话题：未留（下一轮自己发挥）</div>';
     if (provisional) line += '<div class="meta warn-text">' + esc(provisional) + "</div>";
     return line;
@@ -174,7 +187,21 @@
 
   function renderJobBlock(session, kind, title, extraHtml) {
     var job = session[kind] || {};
-    var inputId = "in-" + kind + "-" + esc(session.umo);
+    var hasNext = !!job.next_at;
+    // 对话：取消本次 / 终止节奏 两个按钮并存；没有下次时间时前一个变「重新启动」
+    // 爱好：只留一个「取消节奏」，没有下次时间时变「重新启动」
+    var cancelHtml = "";
+    if (kind === "dialogue") {
+      cancelHtml =
+        (hasNext
+          ? '<button class="ghost" data-action="skip-' + kind + '" title="只取消这一次；用户下次说话后会自动重排">仅取消本次</button>'
+          : '<button class="primary" data-action="resume-' + kind + '" title="按兜底随机时间排下一次（不会立刻触发）">重新启动</button>') +
+        '<button class="danger" data-action="cancel-' + kind + '" title="终止作业；用户消息也不会自动重排，需手动重新启动">终止节奏</button>';
+    } else {
+      cancelHtml = hasNext
+        ? '<button class="danger" data-action="cancel-' + kind + '" title="取消爱好节奏；之后可手动重新启动">取消节奏</button>'
+        : '<button class="primary" data-action="resume-' + kind + '" title="按兜底随机时间排下一次（不会立刻触发）">重新启动</button>';
+    }
     return (
       '<div class="jobrow">' +
       '<div class="jobtitle">' + title + "</div>" +
@@ -186,8 +213,10 @@
       '<input type="datetime-local" data-role="wake-input" data-kind="' + kind + '" value="' +
       esc(toLocalInput(job.next_at)) + '" />' +
       '<button data-action="set-' + kind + '">保存时间</button>' +
-      '<button class="danger" data-action="cancel-' + kind + '">取消</button>' +
-      '<button class="ghost" data-action="run-' + kind + '">立即跑一次</button>' +
+      cancelHtml +
+      '<button class="ghost" data-action="run-' + kind + '" title="把下次时间提前到现在，其余与到点触发完全一致">' +
+      (kind === "dialogue" ? "提前触发本轮" : "立即跑一次") +
+      "</button>" +
       "</div></div>"
     );
   }
@@ -231,11 +260,27 @@
     var editing = view.editingIntent === session.umo;
     if (!editing) {
       var text = hobby.intent
-        ? '<div class="meta">下轮计划：' + esc(hobby.intent) + "（已执行 " + (hobby.runs || 0) + " 轮）</div>"
+        ? '<div class="meta">下轮计划：' + esc(hobby.intent) + "（已执行 " + (hobby.runs || 0) + " 轮）" + sourceBadge(hobby.intent_from) + "</div>"
         : '<div class="meta">下轮计划：未写（已执行 ' + (hobby.runs || 0) + " 轮）</div>";
+      var fromLabel = hobby.watch_from === "plan" ? "来自计划" : hobby.watch_from === "panel" ? "来自面板" : "";
+      var watch = hobby.watch_url
+        ? '<div class="meta">目标视频：' + esc(hobby.watch_url) +
+          (hobby.watch_part > 1 ? "（P" + hobby.watch_part + "）" : "") +
+          (fromLabel ? "　[" + fromLabel + "]" : "") + "</div>"
+        : '<div class="meta">目标视频：未设置（会从计划文本里自动抠 BV/链接）</div>';
       return (
         text +
-        '<div class="actions"><button class="ghost" data-action="edit-hobby-intent">改写爱好计划</button></div>'
+        watch +
+        '<div class="field"><span>目标视频链接（支持 b23.tv 短链）</span>' +
+        '<input data-role="watch-url" type="text" style="width:100%" placeholder="https://b23.tv/xxxx 或 BV14x4y1s7v7" value="' +
+        esc(hobby.watch_url || "") + '" /></div>' +
+        '<div class="field"><span>分P（填 3 就是第 3 个P，留空=第1个P）</span>' +
+        '<input data-role="watch-part" type="number" min="1" max="999" style="width:120px" value="' +
+        esc(hobby.watch_part || "") + '" /></div>' +
+        '<div class="actions">' +
+        '<button class="ghost" data-action="edit-hobby-intent">改写爱好计划</button>' +
+        '<button class="primary" data-action="save-hobby-watch">保存目标视频</button>' +
+        "</div>"
       );
     }
     return (
@@ -246,6 +291,219 @@
       '<button class="primary" data-action="save-hobby-intent">保存计划</button>' +
       '<button class="ghost" data-action="cancel-hobby-intent">取消</button>' +
       "</div>"
+    );
+  }
+
+  function renderHobbyContext(session) {
+    // 爱好轮注入给她的两块上下文：上一轮执行 + 爱好记忆（只读展示）
+    var last = session.hobby_last;
+    var lastHtml = '<div class="meta">■ 上一轮爱好：暂无记录</div>';
+    if (last) {
+      var steps = (last.steps || []).map(function (step) {
+        var args = step.args && typeof step.args === "object"
+          ? Object.keys(step.args).map(function (k) { return k + "=" + step.args[k]; }).join(", ")
+          : "";
+        return '<div class="meta">· ' + esc(step.tool) + (args ? "(" + esc(args.slice(0, 120)) + ")" : "") +
+          " " + (step.ok ? "成功" : "失败（" + esc(step.error || "") + "）") +
+          (step.result ? "｜" + esc(String(step.result).split("\n")[0].slice(0, 90)) : "") + "</div>";
+      }).join("");
+      lastHtml =
+        '<div class="meta"><b>■ 上一轮爱好</b>（' + esc(last.human || "") + "｜" + esc(last.trigger || "") + " 触发）</div>" +
+        (steps || '<div class="meta">· （这轮没有调用工具）</div>') +
+        (last.message ? '<div class="meta">结论：' + esc(last.message.slice(0, 200)) + "</div>" : "") +
+        (last.memory ? '<div class="meta">记录：' + esc(last.memory.slice(0, 300)) + "</div>" : "");
+    }
+    var memories = session.hobby_memories || [];
+    var memHtml = memories.length
+      ? '<details><summary class="meta">■ 爱好记忆（' + memories.length + " 条，点开查看）</summary>" +
+        memories.map(function (item) {
+          return '<div class="meta">- [' + esc((item.at || "").slice(0, 16)) + "] " + esc(item.text || "") + "</div>";
+        }).join("") + "</details>"
+      : '<div class="meta">■ 爱好记忆：暂无</div>';
+    return lastHtml + memHtml;
+  }
+
+
+  function fillBiliCookies(data) {
+    // 把当前配置里的 cookie 填进输入框（正在编辑的框不动）
+    var sessions = (data && data.sessions) || [];
+    var cookies = (sessions[0] && sessions[0].bili_cookies) || {};
+    var ids = {
+      sessdata: "bili-sessdata",
+      bili_jct: "bili-bili_jct",
+      buvid3: "bili-buvid3",
+      dedeuserid: "bili-dedeuserid",
+      ac_time_value: "bili-ac_time_value",
+    };
+    Object.keys(ids).forEach(function (key) {
+      var box = document.getElementById(ids[key]);
+      if (!box) return;
+      if (document.activeElement === box) return;
+      var value = cookies[key] || "";
+      box.value = value;
+      box.placeholder = value ? "" : "未配置";
+    });
+    var host = document.getElementById("bili-cookie-summary");
+    if (host) {
+      var parts = [];
+      Object.keys(ids).forEach(function (key) {
+        var value = cookies[key] || "";
+        parts.push(key + (value ? "（已填 " + value.length + " 字）" : "（空）"));
+      });
+      host.textContent = "当前配置：" + parts.join("　");
+    }
+  }
+
+  function paintBiliAuth(data) {
+    var host = document.getElementById("bili-auth");
+    if (!host) return;
+    // bili_auth 挂在每个会话上（登录态是所有会话共用的，取第一个即可）
+    var sessions = (data && data.sessions) || [];
+    var st = (sessions[0] && sessions[0].bili_auth) || (data && data.bili_auth) || {};
+    if (!st.checked_at) {
+      host.className = "meta";
+      host.textContent = "B站登录：还没检查过";
+      return;
+    }
+    if (st.ok) {
+      host.className = "meta";
+      host.textContent = "B站登录：正常（" + st.checked_at + "）" + (st.refreshed ? "　已自动续期" : "");
+    } else {
+      host.className = "meta warn-text";
+      host.textContent = "B站登录：失效——" + (st.error || "未知原因") + "（视频只能 480p）";
+    }
+  }
+
+
+  function bindBiliSave() {
+    var btn = document.getElementById("btn-bili-save");
+    var peek = document.getElementById("btn-bili-parse");
+    if (!btn) return;
+
+    function collect() {
+      var ids = {
+        sessdata: "bili-sessdata",
+        bili_jct: "bili-bili_jct",
+        buvid3: "bili-buvid3",
+        dedeuserid: "bili-dedeuserid",
+        ac_time_value: "bili-ac_time_value",
+      };
+      var sessions = (view.data && view.data.sessions) || [];
+      var payload = { umo: (sessions[0] && sessions[0].umo) || "" };
+      var raw = document.getElementById("bili-cookie-raw");
+      if (raw && raw.value.trim()) payload.cookie = raw.value.trim();
+      Object.keys(ids).forEach(function (key) {
+        var box = document.getElementById(ids[key]);
+        if (box && box.value.trim()) payload[key] = box.value.trim();
+      });
+      return payload;
+    }
+
+    if (peek) {
+      peek.addEventListener("click", async function () {
+        var payload = collect();
+        if (!payload.cookie && !payload.sessdata) {
+          toast("先在文本框里粘贴 cookie", true);
+          return;
+        }
+        try {
+          var res = await apiPost("bili/parse", payload);
+          var got = (res && res.recognized) || [];
+          var miss = (res && res.missing) || [];
+          toast(
+            "识别到 " + got.length + " 个字段：" + (got.join("、") || "无") +
+              (miss.length ? "；还缺：" + miss.join("、") : ""),
+            miss.length > 0
+          );
+        } catch (error) {
+          toast(error.message, true);
+        }
+      });
+    }
+
+    btn.addEventListener("click", async function () {
+      var payload = collect();
+      if (!payload.cookie && Object.keys(payload).length <= 1) {
+        toast("先粘贴整条 Cookie，或至少填一个字段", true);
+        return;
+      }
+      try {
+        var res = await apiPost("bili/cookies", payload);
+        var st = (res && res.status) || {};
+        if (st.ok) {
+          toast("cookie 已保存，登录正常");
+        } else {
+          var miss = (st.missing || []).filter(Boolean);
+          toast(
+            "已写入，但登录仍失败：" + (st.error || "未知") +
+              (miss.length ? "（缺 " + miss.join("、") + "）" : ""),
+            true
+          );
+        }
+        if (res && res.saved) {
+          ["bili-sessdata", "bili-bili_jct", "bili-buvid3", "bili-dedeuserid", "bili-ac_time_value"].forEach(function (id) {
+            var box = document.getElementById(id);
+            if (box) box.value = "";
+          });
+          var raw = document.getElementById("bili-cookie-raw");
+          if (raw) raw.value = "";
+        }
+        await load();
+      } catch (error) {
+        toast(error.message, true);
+      }
+    });
+  }
+
+  function bindBiliCheck() {
+    var btn = document.getElementById("btn-bili-check");
+    if (!btn) return;
+    btn.addEventListener("click", function () {
+      apiPost("bili/check", {})
+        .then(function () { toast("已检查 B站登录"); return load(); })
+        .catch(function (err) { toast(err.message, true); });
+    });
+  }
+
+  function renderBiliAuth(data) {
+    // B站登录态：失效时提醒“视频只能 480p”
+    var st = (data && data.bili_auth) || {};
+    if (!st || !st.checked_at) {
+      return '<div class="meta">B站登录：还没检查过（每 ' +
+        ((data && data.settings && data.settings.bili_auth_interval_hours) || 12) + ' 小时自动查一次）</div>' +
+        '<div class="actions"><button class="ghost" data-action="bili-check">立即检查</button></div>';
+    }
+    var ok = !!st.ok;
+    var line = ok
+      ? '<div class="meta">B站登录：正常（' + esc(st.checked_at) + '）' + (st.refreshed ? "　已自动续期" : "") + '</div>'
+      : '<div class="meta warn-text">B站登录：失效——' + esc(st.error || "未知原因") +
+        '（视频只能拿到 480p，需要重新扫码/贴 cookie）</div>';
+    var miss = (st.missing || []).filter(Boolean);
+    if (!ok && miss.length) {
+      line += '<div class="meta">缺字段：' + esc(miss.join("、")) + '</div>';
+    }
+    return line + '<div class="actions"><button class="ghost" data-action="bili-check">立即检查</button></div>';
+  }
+
+  function renderWorkspace(session) {
+    // 她生成的文件（工作区产物）：路径 + 最近文件列表
+    var ws = session.workspace || {};
+    if (!ws.path) return '<div class="meta">工作区：读不到路径</div>';
+    if (!ws.exists) {
+      return '<div class="meta">工作区：<code>' + esc(ws.path) + "</code>（还没生成过文件）</div>";
+    }
+    var files = (ws.files || []).map(function (file) {
+      return (
+        '<div class="meta">· ' + esc(file.name) + "　" + file.kb + " KB　" + esc(file.mtime || "") + "</div>"
+      );
+    }).join("");
+    return (
+      '<div class="meta">路径：<code>' + esc(ws.path) + "</code>　共 " +
+      (ws.count || 0) + " 个文件 / " + (ws.total_mb || 0) + " MB</div>" +
+      (files || '<div class="meta">（没有文件）</div>') +
+      ((ws.count || 0) > (ws.files || []).length
+        ? '<div class="meta">（只显示最近 ' + (ws.files || []).length + " 个）</div>"
+        : "")
     );
   }
 
@@ -272,6 +530,12 @@
       renderJobBlock(session, "dialogue", "对话节奏", renderDialogueTopic(session)) +
       renderJobBlock(session, "hobby", "爱好节奏", renderHobbyIntent(session)) +
       renderTemp(session) +
+      '<div class="jobrow"><div class="jobtitle">爱好轮上下文</div><div class="jobbody">' +
+      renderHobbyContext(session) +
+      "</div></div>" +
+      '<div class="jobrow"><div class="jobtitle">她的工作区产物</div><div class="jobbody">' +
+      renderWorkspace(session) +
+      "</div></div>" +
       '<div class="jobrow"><div class="jobtitle">上下文</div><div class="jobbody">' +
       staleNote + lastSent +
       '<div class="meta">最近一条对话</div>' + lastDialogue +
@@ -323,6 +587,18 @@
         var repeatBadge = trace.looks_repeated
           ? '<span class="badge warn" title="相似度 ' + (trace.reason_similarity || "") + '">疑似复读</span>'
           : "";
+        var srcBadge =
+          trace.next_from === "cancelled"
+            ? '<span class="badge danger">作业已终止（未排程）</span>'
+            : trace.next_from === "reply_marker"
+            ? '<span class="badge ok">用她的标记</span>'
+            : trace.next_from === "reply_marker_think"
+            ? '<span class="badge ok">用思考块里的标记</span>'
+            : trace.next_from === "tool"
+            ? '<span class="badge ok">用工具设置</span>'
+            : trace.next_from === "random_fallback"
+            ? '<span class="badge">随机兜底</span>'
+            : "";
         var steps = (trace.steps || []).map(function (step) {
           var argText = "";
           if (step.args && typeof step.args === "object") {
@@ -346,7 +622,8 @@
           " · 流水 " + (trace.flow_count || 0) + " 条" +
           (trace.memory_count ? " · 记忆 " + trace.memory_count + " 条" : "") +
           "</div><div>" + actBadge + " " + sentBadge + " " + statsBadge + " " + repeatBadge +
-          (trace.schedule_fallback ? ' <span class="badge warn">默认间隔</span>' : "") +
+          srcBadge +
+          (trace.schedule_fallback && trace.next_from !== "cancelled" ? ' <span class="badge warn">随机兜底</span>' : "") +
           (trace.schedule_blocked ? ' <span class="badge danger">' + esc(trace.schedule_blocked) + "</span>" : "") +
           "</div>" +
           (trace.reason ? '<div class="quote">判断：' + esc(trace.reason) + "</div>" : "") +
@@ -361,8 +638,18 @@
   }
 
   function isEditing() {
+    // 只有"正在输入"（文本框/时间选择器/多行文本）才阻止重绘；
+    // 点按钮后按钮自己会拿到焦点，不能再因此跳过渲染，否则点了没反应。
     var active = document.activeElement;
-    return !!(active && typeof active.closest === "function" && active.closest("#sessions"));
+    if (!active || typeof active.closest !== "function") return false;
+    if (!active.closest("#sessions")) return false;
+    var tag = (active.tagName || "").toLowerCase();
+    if (tag === "textarea") return true;
+    if (tag === "input") {
+      var type = (active.type || "text").toLowerCase();
+      return type !== "button" && type !== "submit" && type !== "checkbox";
+    }
+    return false;
   }
 
   function tickCountdown() {
@@ -376,24 +663,37 @@
       var data = await apiGet("state");
       view.data = data;
       view.loadedAt = Date.now();
-      renderHeader(data);
-      renderGlobal(data);
-      // 正在编辑爱好计划时也不重绘会话卡，避免把用户正在输入的 textarea 冲掉
-      if (!isEditing() && !view.editingIntent) renderSessions(data);
-      renderTraces(data);
-      renderHints(data);
-      renderOutbound(data);
+      // 每块单独兜底：某一块渲染出错时，不让后面的块（尤其提示词输入框）一起空掉
+      [
+        ["顶部状态", function () { renderHeader(data); }],
+        ["全局节奏", function () { renderGlobal(data); }],
+        ["B站登录", function () { paintBiliAuth(data); fillBiliCookies(data); }],
+        ["会话卡", function () {
+          // 正在编辑爱好计划时也不重绘会话卡，避免把用户正在输入的 textarea 冲掉
+          if (!isEditing() && !view.editingIntent) renderSessions(data);
+        }],
+        ["提示词", function () { renderHints(data); }],
+        ["出站处理", function () { renderOutbound(data); }],
+        ["轨迹", function () { renderTraces(data); }],
+      ].forEach(function (item) {
+        try {
+          item[1]();
+        } catch (error) {
+          toast(item[0] + "渲染失败：" + error.message, true);
+        }
+      });
     } catch (error) {
       toast("读取状态失败：" + error.message, true);
       document.getElementById("runtime").textContent = "读取失败：" + error.message;
     }
   }
 
-  async function handleAction(action, card) {
+  async function handleAction(action, card, button) {
+    button = button || null;
     var umo = card.getAttribute("data-umo");
     var kind = null;
-    if (action.indexOf("set-dialogue") === 0 || action === "cancel-dialogue" || action === "run-dialogue") kind = "dialogue";
-    if (action.indexOf("set-hobby") === 0 || action === "cancel-hobby" || action === "run-hobby") kind = "hobby";
+    if (action.indexOf("set-dialogue") === 0 || action === "cancel-dialogue" || action === "skip-dialogue" || action === "resume-dialogue" || action === "run-dialogue") kind = "dialogue";
+    if (action.indexOf("set-hobby") === 0 || action === "cancel-hobby" || action === "skip-hobby" || action === "resume-hobby" || action === "run-hobby") kind = "hobby";
 
     if (action === "set-dialogue" || action === "set-hobby") {
       var input = card.querySelector('[data-role="wake-input"][data-kind="' + kind + '"]');
@@ -403,12 +703,22 @@
       toast(kind === "hobby" ? "爱好节奏已更新" : "对话节奏已更新");
     } else if (action === "cancel-dialogue" || action === "cancel-hobby") {
       await apiPost("cancel", { umo: umo, kind: kind });
-      toast("已取消" + (kind === "hobby" ? "爱好" : "对话") + "节奏");
+      toast("已终止" + (kind === "hobby" ? "爱好" : "对话") + "节奏（需手动重新启用）");
+    } else if (action === "skip-dialogue" || action === "skip-hobby") {
+      await apiPost("cancel", { umo: umo, kind: kind, once: true });
+      toast("已取消本次，作业保留；你下次说话后会自动重启");
+    } else if (action === "resume-dialogue" || action === "resume-hobby") {
+      await apiPost("resume", { umo: umo, kind: kind });
+      toast("已重新启用" + (kind === "hobby" ? "爱好" : "对话") + "节奏");
     } else if (action === "run-dialogue" || action === "run-hobby") {
-      await apiPost("run-now", { umo: umo, kind: kind });
-      toast("已开始一次" + (kind === "hobby" ? "爱好" : "对话") + "周期");
+      var moved = await apiPost("run-now", { umo: umo, kind: kind });
+      var payload = (moved && moved.data) || moved || {};
+      toast(payload.text || ("已提前触发" + (kind === "hobby" ? "爱好" : "对话") + "这一轮"));
     } else if (action === "set-temp") {
-      var tempId = card.getAttribute("data-temp") || button.dataset.temp;
+      var tempId =
+        (button && button.getAttribute("data-temp")) ||
+        card.getAttribute("data-temp") ||
+        null;
       var box = tempId
         ? card.querySelector('[data-role="temp-input"][data-temp="' + tempId + '"]')
         : null;
@@ -417,7 +727,10 @@
       await apiPost("temp/set", { umo: umo, temp_id: tempId, wake_at: iso3 });
       toast("临时提醒时间已更新");
     } else if (action === "cancel-temp") {
-      var cancelId = button.getAttribute("data-temp");
+      var cancelId =
+        (button && button.getAttribute("data-temp")) ||
+        card.getAttribute("data-temp") ||
+        null;
       await apiPost("temp/cancel", { umo: umo, temp_id: cancelId || null });
       toast("已取消临时提醒");
     } else if (action === "add-temp") {
@@ -427,6 +740,15 @@
       if (!iso2) { toast("请选择时间", true); return; }
       await apiPost("temp/add", { umo: umo, wake_at: iso2, note: note || "临时提醒" });
       toast("已加临时提醒");
+    } else if (action === "save-hobby-watch") {
+      var urlBox = card.querySelector('[data-role="watch-url"]');
+      var partBox = card.querySelector('[data-role="watch-part"]');
+      var res = await apiPost("hobby/watch", {
+        umo: umo,
+        url: urlBox ? urlBox.value.trim() : "",
+        part: partBox ? partBox.value.trim() : "",
+      });
+      toast((res && res.note) || "目标视频已保存");
     } else if (action === "edit-hobby-intent") {
       view.editingIntent = umo;
       if (view.data) renderSessions(view.data);
@@ -453,12 +775,14 @@
   }
 
   function bindEvents() {
+    bindBiliCheck();
+    bindBiliSave();
     document.getElementById("sessions").addEventListener("click", function (event) {
       var button = event.target.closest("button[data-action]");
       if (!button) return;
       var card = button.closest(".card");
       if (!card) return;
-      handleAction(button.getAttribute("data-action"), card).catch(function (error) {
+      handleAction(button.getAttribute("data-action"), card, button).catch(function (error) {
         toast(error.message, true);
       });
     });
@@ -529,6 +853,7 @@
     var defaults = (data && data.hint_defaults) || {};
     setValue("cfg-output-hint", s.output_hint || "");
     setValue("cfg-wake-hint", s.wake_hint || "");
+    setValue("cfg-hobby-hint", s.hobby_hint || "");
     view.hintDefaults = defaults;
   }
 
@@ -587,6 +912,37 @@
         apiPost("config/patch", { patch: { "mind.wake_hint": value } })
           .then(function () {
             toast("已恢复默认 wake_hint");
+            return load();
+          })
+          .catch(function (error) {
+            toast(error.message, true);
+          });
+      });
+    }
+
+    var saveHobby = document.getElementById("btn-save-hobby-hint");
+    var resetHobby = document.getElementById("btn-reset-hobby-hint");
+    if (saveHobby) {
+      saveHobby.addEventListener("click", function () {
+        apiPost("config/patch", {
+          patch: { "mind.hobby_hint": document.getElementById("cfg-hobby-hint").value },
+        })
+          .then(function () {
+            toast("hobby_hint 已保存");
+            return load();
+          })
+          .catch(function (error) {
+            toast(error.message, true);
+          });
+      });
+    }
+    if (resetHobby) {
+      resetHobby.addEventListener("click", function () {
+        var value = (view.hintDefaults || {}).hobby_hint || "";
+        document.getElementById("cfg-hobby-hint").value = value;
+        apiPost("config/patch", { patch: { "mind.hobby_hint": value } })
+          .then(function () {
+            toast("已恢复默认 hobby_hint");
             return load();
           })
           .catch(function (error) {

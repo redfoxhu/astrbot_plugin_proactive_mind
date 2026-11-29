@@ -426,16 +426,40 @@ def describe_catalog(catalog: list[dict[str, Any]]) -> str:
 def make_event(context, umo: str, note: str = "[主动心智]", admin: bool = False):
     """构造合成事件，供需要 event 的工具（会话/身份/管理员判定）使用。
 
-    Args:
-        admin: 是否把事件身份标成管理员。受限工具（如 qts 的 ``browser_*``）
-            在工具侧会检查 ``event.is_admin()``，插件自己跑的轮次默认不带身份，
-            打开这个开关后这些工具才能正常调用。
+    与主流程的投递同一套版本适配：AstrBot 4.30 起 `CronMessageEvent` 已移除，
+    改用 `AgentWakeupEvent`；老版本回退旧类。构造不出来时返回 None。
     """
     try:
-        from astrbot.core.cron.events import CronMessageEvent
         from astrbot.core.platform.message_session import MessageSession
 
         session = MessageSession.from_str(umo)
+    except Exception as exc:  # pragma: no cover - 依赖宿主版本
+        logging.getLogger(LOGGER_NAME).debug(f"[proactive_mind] 构造合成事件失败: {exc}")
+        return None
+    # 新版：AgentWakeupEvent
+    try:
+        from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
+
+        platform = context.get_platform_inst(session.platform_id)
+        if platform is None:
+            raise RuntimeError(f"平台适配器 {session.platform_id!r} 不在线")
+        event = AgentWakeupEvent(
+            context=context,
+            session=session,
+            platform_meta=platform.meta(),
+            prompt=note,
+            source="plugin",
+            source_id=LOGGER_NAME,
+            role="admin" if admin else "member",
+        )
+        event.set_extra("proactive_mind", True)
+        return event
+    except Exception as exc:  # pragma: no cover - 依赖宿主版本
+        first_error = exc
+    # 老版：CronMessageEvent
+    try:
+        from astrbot.core.cron.events import CronMessageEvent
+
         event = CronMessageEvent(
             context=context,
             session=session,
@@ -448,7 +472,7 @@ def make_event(context, umo: str, note: str = "[主动心智]", admin: bool = Fa
         return event
     except Exception as exc:  # pragma: no cover - 依赖宿主版本
         logging.getLogger(LOGGER_NAME).debug(
-            f"[proactive_mind] 构造合成事件失败: {exc}"
+            f"[proactive_mind] 构造合成事件失败: {exc}（新版错误：{first_error}）"
         )
         return None
 
