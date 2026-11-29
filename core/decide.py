@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import logging
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -24,7 +23,8 @@ from . import delivery, echo, flow as flow_mod, jobs as jobs_mod, llm, memory, m
 from . import timeutil, toolbox, links
 from .persona import PersonaResolver
 
-LOGGER_NAME = "astrbot"
+from astrbot.api import logger as _logger
+
 
 DEFAULT_TRIGGERS = {
     jobs_mod.KIND_DIALOGUE: "dialogue_cron",
@@ -85,14 +85,14 @@ class DecisionEngine:
         store,
         scheduler,
         data_dir,
-        logger: logging.Logger | None = None,
+        logger: Any | None = None,
     ) -> None:
         self.context = context
         self.settings = settings
         self.store = store
         self.scheduler = scheduler
         self.data_dir = data_dir
-        self.log = logger or logging.getLogger(LOGGER_NAME)
+        self.log = logger or _logger
         self.persona = PersonaResolver(context, self.log)
         self._locks: dict[str, asyncio.Lock] = {}
 

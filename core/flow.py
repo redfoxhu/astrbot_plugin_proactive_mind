@@ -13,13 +13,13 @@ from __future__ import annotations
 
 import asyncio
 import json
-import logging
 import re
 import sqlite3
 from dataclasses import dataclass, field
 from typing import Any
 
-LOGGER_NAME = "astrbot"
+from astrbot.api import logger as _logger
+
 
 BOT_LABEL = "我（Bot）"
 USER_LABEL = "用户"
@@ -303,9 +303,9 @@ def format_flow(items: list[FlowItem], max_chars: int = 12000) -> str:
 # ----------------------------------------------------------------------
 # LivingMemory 定位
 # ----------------------------------------------------------------------
-def find_livingmemory(settings, logger: logging.Logger | None = None):
+def find_livingmemory(settings, logger: Any | None = None):
     """在进程内定位 LivingMemory 插件实例，失败返回 None。"""
-    log = logger or logging.getLogger(LOGGER_NAME)
+    log = logger or _logger
     names = {settings.livingmemory_plugin_dir, "astrbot_plugin_livingmemory"}
     try:
         from astrbot.core.star.star import star_map
@@ -526,9 +526,9 @@ async def _read_platform(context, settings, umo: str, log):
     return items[-count:], "platform"
 
 
-async def read_flow(context, settings, umo: str, log: logging.Logger | None = None):
+async def read_flow(context, settings, umo: str, log: Any | None = None):
     """读取最近流水，返回 ``(items, source_used, warnings)``。"""
-    log = log or logging.getLogger(LOGGER_NAME)
+    log = log or _logger
     warnings: list[str] = []
     source = settings.flow_source
 

@@ -66,8 +66,33 @@ def read_config(override: str = "") -> dict[str, Any]:
     return {}
 
 
-def write_fields(values: dict[str, Any], override: str = "") -> bool:
-    """把 cookie 字段写回配置文件（只改这几个键，其余原样保留）。"""
+def _backup_dir() -> Path:
+    """本插件的数据目录：跨插件写入前的备份只放这里。"""
+    base = None
+    with contextlib.suppress(Exception):
+        from astrbot.core.utils.astrbot_path import get_astrbot_plugin_data_path
+
+        base = Path(get_astrbot_plugin_data_path()) / "astrbot_plugin_proactive_mind" / "bili_backups"
+    if base is None:
+        base = Path("data") / "plugin_data" / "astrbot_plugin_proactive_mind" / "bili_backups"
+    base.mkdir(parents=True, exist_ok=True)
+    return base
+
+
+def write_fields(
+    values: dict[str, Any],
+    override: str = "",
+    *,
+    enabled: bool = False,
+) -> bool:
+    """把 cookie 字段写回 video_storyboard 的配置文件。
+
+    默认 **不写**（enabled=False）：写别人插件的配置属于跨插件副作用，
+    必须由用户在配置里显式打开 ``bili_sync_video_plugin``。
+    备份文件写进本插件自己的 plugin_data，不在第三方目录留痕。
+    """
+    if not enabled:
+        return False
     path = config_path(override)
     if not path.is_file():
         return False
@@ -81,8 +106,9 @@ def write_fields(values: dict[str, Any], override: str = "") -> bool:
             changed = True
     if not changed:
         return False
-    backup = path.with_suffix(path.suffix + f".bak-bili-{time.strftime('%Y%m%d%H%M%S')}")
     with contextlib.suppress(Exception):
+        target_dir = _backup_dir()
+        backup = target_dir / f"{path.name}.bak-bili-{time.strftime('%Y%m%d%H%M%S')}"
         backup.write_text(path.read_text(encoding="utf-8-sig"), encoding="utf-8")
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     return True
@@ -264,7 +290,9 @@ async def refresh_login(config: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-async def run_once(*, auto_refresh: bool = True, override: str = "") -> dict[str, Any]:
+async def run_once(
+    *, auto_refresh: bool = True, override: str = "", sync_enabled: bool = False
+) -> dict[str, Any]:
     """检查 → 必要时续期 → 写回配置，返回一份可展示的 status。"""
     config = read_config(override)
     status: dict[str, Any] = {
@@ -288,7 +316,9 @@ async def run_once(*, auto_refresh: bool = True, override: str = "") -> dict[str
     if not auto_refresh:
         return status
     refreshed = await refresh_login(config)
-    if refreshed.get("ok") and refreshed.get("cookies") and write_fields(refreshed["cookies"], override):
+    if refreshed.get("ok") and refreshed.get("cookies") and write_fields(
+            refreshed["cookies"], override, enabled=sync_enabled
+        ):
         status["refreshed"] = True
         status["ok"] = True
         status["error"] = ""

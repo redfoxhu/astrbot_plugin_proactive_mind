@@ -84,6 +84,9 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     "bili_auth_enable": True,
     "bili_auth_interval_hours": 12,
     "bili_auth_alert": True,
+    # 跨插件副作用开关（默认全关，改别人插件的东西必须用户显式打开）
+    "bili_sync_video_plugin": False,
+    "lm_patch_enabled": False,
     # 她生成的图要不要自己看一眼（用多模态模型回读，返回【画面自检】）
     "sd_self_check": True,
     "merge_hobby_topic_into_dialogue": True,
@@ -681,6 +684,16 @@ class Settings:
     @property
     def bili_auth_interval_hours(self) -> int:
         return as_int(self.raw("mind", "bili_auth_interval_hours"), 12, 1, 168)
+
+    @property
+    def bili_sync_video_plugin(self) -> bool:
+        """是否允许把 B 站 cookie 写回 video_storyboard 的配置文件（默认关闭）。"""
+        return as_bool(self.raw("mind", "bili_sync_video_plugin"), False)
+
+    @property
+    def lm_patch_enabled(self) -> bool:
+        """是否允许给 LivingMemory 源码打相对时间补丁（默认关闭）。"""
+        return as_bool(self.raw("mind", "lm_patch_enabled"), False)
 
     @property
     def bili_auth_alert(self) -> bool:

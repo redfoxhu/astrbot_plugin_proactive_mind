@@ -21,6 +21,25 @@ from types import SimpleNamespace
 from unittest import mock
 
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
+# core/* 现在统一从 astrbot.api 取日志器，跑测试时需要 AstrBot 本体可导入。
+# 实例目录结构：<instance>/core/astrbot，这里按需把它加进 sys.path；
+# 找不到（例如市场版独立仓库）就跳过需要 astrbot 的用例。
+import os  # noqa: E402
+
+_ASTRBOT_CORE = os.environ.get("ASTRBOT_CORE", "")
+if not _ASTRBOT_CORE:
+    _candidate = PLUGIN_ROOT.parents[2] if len(PLUGIN_ROOT.parents) > 2 else None
+    if _candidate is not None and (_candidate / "astrbot").is_dir():
+        _ASTRBOT_CORE = str(_candidate)
+if _ASTRBOT_CORE and _ASTRBOT_CORE not in sys.path:
+    sys.path.insert(0, _ASTRBOT_CORE)
+
+HAS_ASTRBOT = True
+try:
+    import astrbot  # noqa: F401
+except Exception:  # pragma: no cover - 市场版独立仓库场景
+    HAS_ASTRBOT = False
+
 if str(PLUGIN_ROOT) not in sys.path:
     sys.path.insert(0, str(PLUGIN_ROOT))
 
@@ -987,6 +1006,7 @@ class AggregateSettingTests(unittest.TestCase):
         self.assertIn("filter.event_message_type(filter.EventMessageType.ALL, priority=1)", src)
 
 
+@unittest.skipUnless(HAS_ASTRBOT, "需要 AstrBot 运行时可导入")
 class FlowContentDecodeTests(unittest.TestCase):
     """平台流水里的序列化内容必须还原成纯文本（曾导致面板显示一堆 \\uXXXX 乱码）。"""
 

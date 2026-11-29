@@ -23,6 +23,7 @@ LivingMemory 默认只在每条记忆头上写绝对时间（``2026-11-26 09:22`
 
 from __future__ import annotations
 
+import contextlib
 import time
 from pathlib import Path
 
@@ -61,6 +62,21 @@ NEW = '''            time_str = ""
 '''
 
 
+def _data_root() -> Path:
+    """插件自己的数据目录（备份只写这里，不污染第三方插件目录）。"""
+    with contextlib.suppress(Exception):
+        from astrbot.core.utils.astrbot_path import get_astrbot_plugin_data_path
+
+        return Path(get_astrbot_plugin_data_path()) / "astrbot_plugin_proactive_mind" / "lm_patch_backups"
+    return Path("data") / "plugin_data" / "astrbot_plugin_proactive_mind" / "lm_patch_backups"
+
+
+def backup_dir() -> Path:
+    target = _data_root()
+    target.mkdir(parents=True, exist_ok=True)
+    return target
+
+
 def apply_patch(path: Path) -> dict:
     if not path.is_file():
         return {"ok": False, "changed": False, "reason": f"找不到文件：{path}"}
@@ -69,7 +85,7 @@ def apply_patch(path: Path) -> dict:
         return {"ok": True, "changed": False, "reason": "already patched"}
     if OLD not in text:
         return {"ok": False, "changed": False, "reason": "找不到目标片段（插件版本变了）"}
-    backup = path.with_suffix(path.suffix + f".bak-pmind-{time.strftime('%Y%m%d%H%M%S')}")
+    backup = backup_dir() / f"{path.name}.bak-pmind-{time.strftime('%Y%m%d%H%M%S')}"
     backup.write_text(text, encoding="utf-8")
     path.write_text(text.replace(OLD, NEW, 1), encoding="utf-8")
     return {"ok": True, "changed": True, "reason": "patched", "backup": str(backup)}
@@ -84,7 +100,7 @@ def ensure_patched(plugins_root: Path) -> dict:
 
 def revert(plugins_root: Path) -> dict:
     path = Path(plugins_root) / PLUGIN_DIR / TARGET
-    backups = sorted(path.parent.glob(path.name + ".bak-pmind-*"), reverse=True)
+    backups = sorted(backup_dir().glob(path.name + ".bak-pmind-*"), reverse=True)
     if not backups:
         return {"ok": False, "reason": "没有备份"}
     path.write_text(backups[0].read_text(encoding="utf-8"), encoding="utf-8")
@@ -94,7 +110,14 @@ def revert(plugins_root: Path) -> dict:
 if __name__ == "__main__":  # python lm_patch.py <plugins_root>
     import sys
 
-    root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(
-        r"C:\Users\friphoe\.astrbot_launcher\instances\38a1aa0f-3b12-4e5e-88cf-d7295c3f3d26\core\data\plugins"
-    )
+    if len(sys.argv) > 1:
+        root = Path(sys.argv[1])
+    else:
+        root = None
+        with contextlib.suppress(Exception):
+            from astrbot.core.utils.astrbot_path import get_astrbot_plugin_path
+
+            root = Path(get_astrbot_plugin_path())
+        if root is None:
+            root = Path("data") / "plugins"
     print(revert(root) if "--revert" in sys.argv else ensure_patched(root))

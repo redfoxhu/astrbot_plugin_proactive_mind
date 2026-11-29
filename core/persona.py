@@ -5,11 +5,11 @@
 
 from __future__ import annotations
 
-import logging
 import time
 from typing import Any
 
-LOGGER_NAME = "astrbot"
+from astrbot.api import logger as _logger
+
 CACHE_TTL_SECONDS = 60.0
 
 GENERIC_PERSONA = (
@@ -21,9 +21,9 @@ GENERIC_PERSONA = (
 class PersonaResolver:
     """按 umo 解析当前人格提示词。"""
 
-    def __init__(self, context, logger: logging.Logger | None = None) -> None:
+    def __init__(self, context, logger: Any | None = None) -> None:
         self.context = context
-        self.log = logger or logging.getLogger(LOGGER_NAME)
+        self.log = logger or _logger
         self._cache: dict[str, tuple[float, str, str]] = {}
 
     async def resolve(self, umo: str) -> tuple[str, str]:

@@ -14,12 +14,12 @@ from __future__ import annotations
 
 import asyncio
 import json
-import logging
 from typing import Any
 
 from . import flow
 
-LOGGER_NAME = "astrbot"
+from astrbot.api import logger as _logger
+
 MAX_IDENTITY_SCAN = 12
 
 _LOCK = asyncio.Lock()
@@ -53,10 +53,10 @@ async def echo_platform_history(
     *,
     umo: str,
     text: str,
-    log: logging.Logger | None = None,
+    log: Any | None = None,
 ) -> dict[str, Any]:
     """把一条主动消息以 assistant 记录追加到平台对话历史，并回读校验。"""
-    log = log or logging.getLogger(LOGGER_NAME)
+    log = log or _logger
     message = (text or "").strip()
     if not message:
         return {"ok": False, "error": "empty_message"}
@@ -116,10 +116,10 @@ async def resolve_bot_identity(
     *,
     umo: str,
     session: dict[str, Any] | None,
-    log: logging.Logger | None = None,
+    log: Any | None = None,
 ) -> tuple[str | None, str | None]:
     """解析 Bot 自身的 ID 与昵称。"""
-    log = log or logging.getLogger(LOGGER_NAME)
+    log = log or _logger
     session = session or {}
     bot_id = session.get("bot_self_id")
     bot_name = session.get("bot_self_name") or settings.echo_bot_name or None
@@ -156,10 +156,10 @@ async def echo_livingmemory(
     umo: str,
     text: str,
     session: dict[str, Any] | None = None,
-    log: logging.Logger | None = None,
+    log: Any | None = None,
 ) -> dict[str, Any]:
     """把一条主动消息以 assistant/is_bot_message 身份写入 LivingMemory 会话库。"""
-    log = log or logging.getLogger(LOGGER_NAME)
+    log = log or _logger
     message = (text or "").strip()
     if not message:
         return {"ok": False, "error": "empty_message"}
@@ -238,10 +238,10 @@ async def echo_all(
     umo: str,
     text: str,
     session: dict[str, Any] | None = None,
-    log: logging.Logger | None = None,
+    log: Any | None = None,
 ) -> dict[str, Any]:
     """按配置执行两处落库，返回各自结果。"""
-    log = log or logging.getLogger(LOGGER_NAME)
+    log = log or _logger
     result: dict[str, Any] = {}
     if settings.persist_platform:
         result["platform_history"] = await echo_platform_history(

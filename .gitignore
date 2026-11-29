@@ -17,3 +17,5 @@ memory_fallback.jsonl
 .DS_Store
 Thumbs.db
 desktop.ini
+
+data/

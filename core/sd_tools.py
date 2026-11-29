@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import json
 import os
 import time
@@ -39,10 +40,31 @@ DEFAULT_NEGATIVE = (
     "mutated, extra limbs, blurry"
 )
 DEFAULT_SIZE = (832, 1216)
-OUTPUT_DIR = Path(
-    r"C:\Users\friphoe\.astrbot_launcher\instances\38a1aa0f-3b12-4e5e-88cf-d7295c3f3d26"
-    r"\core\data\workspaces\_AB_FriendMessage_1031998556\sd"
-)
+PLUGIN_NAME = "astrbot_plugin_proactive_mind"
+
+
+def _output_dir() -> Path:
+    """出图落盘目录：统一放在插件自己的 data/plugin_data/<插件名>/sd 下。
+
+    可用环境变量 SD_OUTPUT_DIR 覆盖（用户自选路径），但默认绝不写到 AstrBot
+    数据目录之外，也不写死任何本机绝对路径。
+    """
+    import os
+
+    override = (os.environ.get("SD_OUTPUT_DIR") or "").strip()
+    if override:
+        target = Path(override)
+    else:
+        base: Path | None = None
+        with contextlib.suppress(Exception):
+            from astrbot.core.utils.astrbot_path import get_astrbot_plugin_data_path
+
+            base = Path(get_astrbot_plugin_data_path()) / PLUGIN_NAME
+        if base is None:
+            base = Path("data") / "plugin_data" / PLUGIN_NAME
+        target = base / "sd"
+    target.mkdir(parents=True, exist_ok=True)
+    return target
 
 
 def _vision_provider_id(context: Any) -> str:
@@ -235,8 +257,7 @@ class SdGenerateTool(FunctionTool[AstrAgentContext]):
         images = data.get("images") or []
         if not images:
             return "error: 服务没有返回图片"
-        OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-        target = OUTPUT_DIR / f"sd_{time.strftime('%Y%m%d-%H%M%S')}.png"
+        target = _output_dir() / f"sd_{time.strftime('%Y%m%d-%H%M%S')}.png"
         try:
             target.write_bytes(base64.b64decode(images[0].split(",", 1)[-1]))
         except Exception as exc:

@@ -10,11 +10,12 @@
 from __future__ import annotations
 
 import asyncio
-import logging
+from typing import Any
 
 from . import textfx
 
-LOGGER_NAME = "astrbot"
+from astrbot.api import logger as _logger
+
 
 
 def trim_message(text: str | None, max_chars: int) -> str:
@@ -39,7 +40,7 @@ def build_chain(text: str):
         return text
 
 
-def prepare_segments(text: str, settings=None, *, log: logging.Logger | None = None) -> list[str]:
+def prepare_segments(text: str, settings=None, *, log: Any | None = None) -> list[str]:
     """按出站规则把一段文本切成要依次发送的若干条。"""
     return textfx.transform(text, settings, log=log)
 
@@ -49,11 +50,11 @@ async def send_text(
     *,
     umo: str,
     text: str,
-    log: logging.Logger | None = None,
+    log: Any | None = None,
     settings=None,
 ) -> dict:
     """主动发送一条文本消息（可能被分段规则拆成多条）。"""
-    log = log or logging.getLogger(LOGGER_NAME)
+    log = log or _logger
     message = (text or "").strip()
     if not message:
         return {"ok": False, "error": "empty_message"}

@@ -521,6 +521,18 @@
         "hint": "开启：sd_generate 出图后自动回读一段【画面自检】，并暴露 sd_look 工具。关闭：出图只给文件路径，sd_look 工具也不注册（省识图 token）。改完需重载插件。",
         "type": "bool",
         "default": true
+      },
+      "bili_sync_video_plugin": {
+        "description": "允许把 B 站 cookie 写回 video_storyboard 配置（跨插件写入）",
+        "hint": "默认关闭。打开后，面板里保存/刷新 B 站 cookie 时会写入 astrbot_plugin_video_storyboard 的配置文件；备份落在本插件 data/plugin_data 目录下。只改该插件自己的配置键。",
+        "type": "bool",
+        "default": false
+      },
+      "lm_patch_enabled": {
+        "description": "允许给 LivingMemory 打“相对时间”补丁（改写第三方源码）",
+        "hint": "默认关闭。打开后插件加载时会改 astrbot_plugin_livingmemory 的 core/utils/formatting.py，给记忆时间补上“N 天前”；补丁幂等，备份写在本插件 data/plugin_data 目录下，可用命令行 --revert 还原。",
+        "type": "bool",
+        "default": false
       }
     }
   },

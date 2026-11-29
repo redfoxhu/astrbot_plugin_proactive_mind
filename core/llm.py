@@ -11,10 +11,10 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
-import logging
 from typing import Any
 
-LOGGER_NAME = "astrbot"
+from astrbot.api import logger as _logger
+
 
 JSON_ONLY_REMINDER = (
     "\n\n[系统强制要求] 你上一条回复不是合法 JSON。"
@@ -107,9 +107,9 @@ async def _maybe_await(value: Any) -> Any:
     return value
 
 
-async def resolve_provider(context, settings, umo: str, log: logging.Logger | None = None):
+async def resolve_provider(context, settings, umo: str, log: Any | None = None):
     """按优先级挑选决策用的 Provider。"""
-    log = log or logging.getLogger(LOGGER_NAME)
+    log = log or _logger
     provider_manager = getattr(context, "provider_manager", None)
 
     async def by_id(provider_id: str):
@@ -201,7 +201,7 @@ async def chat_json(
     *,
     system_prompt: str,
     user_prompt: str,
-    log: logging.Logger | None = None,
+    log: Any | None = None,
 ) -> tuple[dict[str, Any] | None, str, list[str]]:
     """要求模型输出 JSON，解析失败自动严格重试一次。
 
@@ -221,14 +221,14 @@ async def chat_json_messages(
     umo: str,
     *,
     messages: list[dict[str, Any]],
-    log: logging.Logger | None = None,
+    log: Any | None = None,
 ) -> tuple[dict[str, Any] | None, str, list[str]]:
     """在同一份消息列表上请求 JSON 输出（列表本身只构造一次）。
 
     ``messages`` 里第一条 role=system 会作为 provider 的 system_prompt，
     其余按顺序作为 contexts——这样"人格/流水"在整轮里只出现一次。
     """
-    log = log or logging.getLogger(LOGGER_NAME)
+    log = log or _logger
     errors: list[str] = []
     provider = await resolve_provider(context, settings, umo, log)
     if provider is None:

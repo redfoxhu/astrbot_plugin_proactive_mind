@@ -12,13 +12,13 @@ from __future__ import annotations
 
 import asyncio
 import json
-import logging
 import os
 import sqlite3
 from dataclasses import dataclass
 from typing import Any
 
-LOGGER_NAME = "astrbot"
+from astrbot.api import logger as _logger
+
 MAX_TEXT_CHARS = 400
 
 
@@ -181,10 +181,10 @@ async def read_hobby_memories(
     settings,
     *,
     limit: int | None = None,
-    log: logging.Logger | None = None,
+    log: Any | None = None,
 ) -> tuple[list[HobbyMemory], dict[str, Any]]:
     """异步读取爱好记忆，返回 ``(items, stats)``。"""
-    log = log or logging.getLogger(LOGGER_NAME)
+    log = log or _logger
     tag = settings.hobby_memory_tag
     keywords = settings.hobby_keywords
     count = settings.hobby_memory_count if limit is None else limit

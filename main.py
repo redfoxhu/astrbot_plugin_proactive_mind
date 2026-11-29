@@ -136,7 +136,14 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
     # 装配
     # ------------------------------------------------------------------
     def _ensure_third_party_patches(self) -> None:
-        """给第三方插件打自愈补丁（LivingMemory 记忆加"距今多久"）。"""
+        """给第三方插件打自愈补丁（LivingMemory 记忆加"距今多久"）。
+
+        默认关闭：这会改写第三方插件源码，属于跨插件副作用，必须由用户
+        在配置里显式打开 `mind.lm_patch_enabled`。备份写到本插件自己的
+        plugin_data 目录，不在第三方目录留任何文件。
+        """
+        if not getattr(self.settings, "lm_patch_enabled", False):
+            return
         try:
             from .core.lm_patch import ensure_patched
 

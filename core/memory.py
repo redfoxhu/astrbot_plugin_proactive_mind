@@ -15,14 +15,14 @@ from __future__ import annotations
 
 import asyncio
 import json
-import logging
 import time
 from pathlib import Path
 from typing import Any
 
 from . import toolbox
 
-LOGGER_NAME = "astrbot"
+from astrbot.api import logger as _logger
+
 FALLBACK_FILE = "memory_fallback.jsonl"
 MAX_MEMORY_CONTENT = 1600
 
@@ -79,7 +79,7 @@ async def write_memory(
     topics: list[str] | None = None,
     reason: str = "",
     importance: float | None = None,
-    log: logging.Logger | None = None,
+    log: Any | None = None,
     event=None,
     data_dir: str | Path = ".",
     mode: str | None = None,
@@ -88,7 +88,7 @@ async def write_memory(
 
     ``content`` 是模型给出的自然语言总结（或兜底文本），不带任何固定格式。
     """
-    log = log or logging.getLogger(LOGGER_NAME)
+    log = log or _logger
     text = (content or "").strip()
     if not text:
         return {"ok": False, "error": "empty_content"}

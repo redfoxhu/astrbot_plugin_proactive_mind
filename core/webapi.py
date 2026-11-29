@@ -8,7 +8,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import difflib
-import logging
 import time
 from datetime import datetime
 from pathlib import Path
@@ -20,7 +19,8 @@ from . import links
 from . import llm, timeutil, toolbox
 from .settings import DEFAULTS
 
-LOGGER_NAME = "astrbot"
+from astrbot.api import logger as _logger
+
 PLUGIN_NAME_FALLBACK = "astrbot_plugin_proactive_mind"
 
 CONFIG_PATCH_WHITELIST = {
@@ -99,7 +99,7 @@ async def _read_payload() -> dict[str, Any]:
             if isinstance(body, dict):
                 payload.update(body)
     except Exception as exc:  # pragma: no cover
-        logging.getLogger(LOGGER_NAME).debug(f"[proactive_mind] 读取请求体失败: {exc}")
+        _logger.debug(f"[proactive_mind] 读取请求体失败: {exc}")
     return payload
 
 
@@ -126,8 +126,8 @@ class PageApi:
         self.plugin = plugin
 
     @property
-    def log(self) -> logging.Logger:
-        return getattr(self.plugin, "log", logging.getLogger(LOGGER_NAME))
+    def log(self) -> Any:
+        return getattr(self.plugin, "log", _logger)
 
     # ------------------------------------------------------------------
     # 读取
@@ -342,7 +342,9 @@ class PageApi:
                 values[name] = value
         if not values:
             return fail("没有可写入的字段（粘贴整条 Cookie 或逐项填写）")
-        saved = bili_auth.write_fields(values)
+        saved = bili_auth.write_fields(
+            values, enabled=bool(getattr(self.plugin.settings, "bili_sync_video_plugin", False))
+        )
         status = await self.plugin._bili_auth_tick()  # noqa: SLF001
         return ok(
             {

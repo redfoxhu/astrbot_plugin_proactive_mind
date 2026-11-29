@@ -11,14 +11,12 @@
 
 from __future__ import annotations
 
-import logging
 from datetime import datetime, timedelta
 from typing import Any
 
 from . import jobs as jobs_mod
 from . import memorydb, timeutil
 
-LOGGER_NAME = "astrbot"
 
 KIND_RULES = {
     jobs_mod.KIND_DIALOGUE: "现在是【对话节奏】的到点：你自己定了这个时刻回来看一眼。",

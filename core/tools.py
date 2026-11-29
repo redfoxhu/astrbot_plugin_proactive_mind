@@ -14,7 +14,6 @@
 
 from __future__ import annotations
 
-import logging
 from dataclasses import field
 from typing import Any
 
@@ -27,7 +26,8 @@ from astrbot.core.astr_agent_context import AstrAgentContext
 from . import jobs as jobs_mod
 from . import timeutil
 
-LOGGER_NAME = "astrbot"
+from astrbot.api import logger as _logger
+
 WAKE_TOOL_NAME = "pmind_wake"
 SCHEDULE_TOOL_NAME = "pmind_schedule"
 
@@ -260,7 +260,7 @@ async def _schedule_via_plugin(
     summary: str,
 ) -> ToolExecResult:
     """工具共用的调度落地逻辑。"""
-    log = getattr(plugin, "log", logging.getLogger(LOGGER_NAME))
+    log = getattr(plugin, "log", _logger)
     if plugin is None:
         return "error: 主动心智插件未就绪"
     if not plugin.settings.enabled:

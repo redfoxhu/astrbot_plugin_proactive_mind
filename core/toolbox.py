@@ -10,12 +10,12 @@ from __future__ import annotations
 import asyncio
 from contextlib import suppress
 import json
-import logging
 import re
 from types import SimpleNamespace
 from typing import Any
 
-LOGGER_NAME = "astrbot"
+from astrbot.api import logger as _logger
+
 MAX_CATALOG_ENTRIES = 24
 DESCRIPTION_LIMIT = 160
 PARAMETERS_LIMIT = 420
@@ -71,7 +71,7 @@ def deny_pattern(settings=None) -> re.Pattern[str]:
     try:
         return re.compile(raw, re.IGNORECASE)
     except re.error:
-        logging.getLogger(LOGGER_NAME).warning(
+        _logger.warning(
             f"[proactive_mind] mind.tool_deny_pattern 非法，已退回默认：{raw!r}"
         )
         return DENY_NAME_PATTERN
@@ -162,7 +162,7 @@ def iter_tools(context) -> list[Any]:
                     seen.add(name)
                     tools.append(tool)
         except Exception as exc:
-            logging.getLogger(LOGGER_NAME).debug(
+            _logger.debug(
                 f"[proactive_mind] 读取内置工具失败: {exc}"
             )
     return tools
@@ -301,7 +301,7 @@ def is_allowed(name: str, settings, *, for_catalog: bool = True) -> bool:
 def build_catalog(
     context,
     settings,
-    log: logging.Logger | None = None,
+    log: Any | None = None,
     *,
     allowed: list[str] | None = None,
 ) -> list[dict[str, Any]]:
@@ -310,7 +310,7 @@ def build_catalog(
     Args:
         allowed: 额外的白名单（例如爱好轮只给内容类工具）；为空表示用配置里的白名单。
     """
-    log = log or logging.getLogger(LOGGER_NAME)
+    log = log or _logger
     whitelist = list(allowed) if allowed else settings.tool_whitelist
     pattern = deny_pattern(settings)
     search_ready = available_search_tools(context)  # 没配密钥的搜索工具直接不进目录
@@ -434,7 +434,7 @@ def make_event(context, umo: str, note: str = "[主动心智]", admin: bool = Fa
 
         session = MessageSession.from_str(umo)
     except Exception as exc:  # pragma: no cover - 依赖宿主版本
-        logging.getLogger(LOGGER_NAME).debug(f"[proactive_mind] 构造合成事件失败: {exc}")
+        _logger.debug(f"[proactive_mind] 构造合成事件失败: {exc}")
         return None
     # 新版：AgentWakeupEvent
     try:
@@ -449,7 +449,7 @@ def make_event(context, umo: str, note: str = "[主动心智]", admin: bool = Fa
             platform_meta=platform.meta(),
             prompt=note,
             source="plugin",
-            source_id=LOGGER_NAME,
+            source_id="proactive_mind",
             role="admin" if admin else "member",
         )
         event.set_extra("proactive_mind", True)
@@ -471,7 +471,7 @@ def make_event(context, umo: str, note: str = "[主动心智]", admin: bool = Fa
                 event.role = "admin"
         return event
     except Exception as exc:  # pragma: no cover - 依赖宿主版本
-        logging.getLogger(LOGGER_NAME).debug(
+        _logger.debug(
             f"[proactive_mind] 构造合成事件失败: {exc}（新版错误：{first_error}）"
         )
         return None
@@ -528,12 +528,12 @@ async def execute_step(
     settings,
     *,
     step: dict[str, Any],
-    log: logging.Logger | None = None,
+    log: Any | None = None,
     event=None,
     timeout_seconds: float | None = None,
 ) -> dict[str, Any]:
     """执行一个步骤，返回结构化结果。"""
-    log = log or logging.getLogger(LOGGER_NAME)
+    log = log or _logger
     name = str((step or {}).get("tool") or "").strip()
     arguments = (step or {}).get("args")
     if not isinstance(arguments, dict):
@@ -579,11 +579,11 @@ async def execute_steps(
     settings,
     *,
     steps: list[dict[str, Any]],
-    log: logging.Logger | None = None,
+    log: Any | None = None,
     event=None,
 ) -> list[dict[str, Any]]:
     """串行执行计划里的全部步骤（受 max_tool_calls 限制）。"""
-    log = log or logging.getLogger(LOGGER_NAME)
+    log = log or _logger
     limit = int(settings.max_tool_calls)
     if limit <= 0:
         return []
