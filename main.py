@@ -46,7 +46,7 @@ from .core.tools import (
 )
 
 PLUGIN_NAME = "astrbot_plugin_proactive_mind"
-PLUGIN_VERSION = "0.5.1"
+PLUGIN_VERSION = "0.6.2"
 
 _BV_RE = links.BV_RE
 
@@ -454,7 +454,8 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
             with contextlib.suppress(Exception):
                 contexts = getattr(req, "contexts", None)
                 if isinstance(contexts, list):
-                    contexts.append({"role": "user", "content": block})
+                    # _no_save：临时上下文，不进库、不进历史（只对本轮模型可见）
+                    contexts.append({"role": "user", "content": block, "_no_save": True})
                     appended = True
 
     async def _build_hobby_block(self) -> str:

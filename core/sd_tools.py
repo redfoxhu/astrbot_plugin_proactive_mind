@@ -7,7 +7,8 @@
 * ``sd_generate`` —— 文生图，存到工作区 ``sd/`` 下，返回文件路径
 * ``sd_models``   —— 列出可用 checkpoint（方便她换模型）
 
-默认参数针对 waiNSFWIllustrious（SDXL 系）：832×1216 / 24 步 / CFG 6 / Euler a。
+默认参数针对 SDXL 系二次元模型：832×1216 / 24 步 / CFG 6 / Euler a；
+实际使用 WebUI 当前加载的 checkpoint，不在代码里绑定具体模型。
 失败一律返回 ``error: …``，不抛异常。
 """
 
@@ -202,8 +203,8 @@ class SdGenerateTool(FunctionTool[AstrAgentContext]):
     plugin: Any = None
     name: str = "sd_generate"
     description: str = (
-        "用本地 Stable Diffusion 画一张图，并直接把图片发给主人（同时存到工作区 sd/）。这是唯一能发图给主人的生图工具。"
-        "prompt 用英文 danbooru 标签最准（例：1girl, solo, blue hair, chubby, nude）。"
+        "用本地 Stable Diffusion 画一张图，并直接把图片发给主人（同时存到插件数据目录 sd/）。这是唯一能发图给主人的生图工具。"
+        "prompt 用英文 danbooru 标签最准（例：1girl, solo, long hair, sitting on bed）。"
         "想画她自己或某个角色时，把外貌特征写进 prompt。"
     )
     parameters: dict[str, Any] = field(

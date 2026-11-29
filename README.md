@@ -3,7 +3,7 @@
 让 AstrBot 的机器人**自己决定**要不要主动、什么时候再醒、醒了之后干什么、要不要说话。
 v0.5 起按 **对话 / 爱好 / 临时** 三类作业管理节奏，一轮决策只在**同一个上下文**里注入一次人格、一次流水。
 
-- 插件名：`astrbot_plugin_proactive_mind`　版本：`0.5.1`
+- 插件名：`astrbot_plugin_proactive_mind`　版本：`0.6.2`
 - 适配：AstrBot `>= 4.24.0, < 5`（4.29.4 实机验证）
 - 依赖：无第三方包
 
@@ -141,6 +141,23 @@ python -m compileall -q .
 ---
 
 ## 更新日志
+
+### 0.6.2
+
+- 市场审核整改：`core/*` 日志统一 `from astrbot.api import logger`，移除内置 `logging` 用法。
+- 数据落点：出图 / 补丁备份 / cookie 备份统一写入 `data/plugin_data/astrbot_plugin_proactive_mind/`，去除本机绝对路径。
+- 跨插件副作用改为显式开关且默认关闭：`mind.lm_patch_enabled`、`mind.bili_sync_video_plugin`。
+- 兜底上下文注入补 `_no_save` 标记，不再进入会话库。
+- 版本号统一（`metadata.yaml` / `PLUGIN_VERSION` / README）。
+
+### 0.6.1
+
+- 新增连发聚合：文字与图片分开计时（`text_window_seconds` / `image_window_seconds` / `max_wait_seconds`），取代旧 `debounce_seconds`；私聊 `is_wake=True` 场景同样生效。
+- 新增生图与看图工具：`sd_check` / `sd_models` / `sd_generate` / `sd_look`；`mind.sd_self_check` 关闭时连 `sd_look` 一并禁用。
+- 新增知识库写入工具：`kb_list_docs` / `kb_upsert` / `kb_delete_doc`。
+- 新增 B 站登录探活与提醒；链接解析独立为 `core/links.py`。
+- 修复平台流量文本解析（递归抽取 text/content/message，解码 `\uXXXX` 残留）。
+- LivingMemory 记忆时间补“距今多久”标注（`core/lm_patch.py`，默认关闭）。
 
 ### 0.5.1
 
