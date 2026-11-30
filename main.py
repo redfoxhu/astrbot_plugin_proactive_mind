@@ -46,7 +46,7 @@ from .core.tools import (
 )
 
 PLUGIN_NAME = "astrbot_plugin_proactive_mind"
-PLUGIN_VERSION = "0.6.5"
+PLUGIN_VERSION = "0.6.6"
 
 _BV_RE = links.BV_RE
 
@@ -444,7 +444,8 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
         """给主 Agent 注入两条提示：
 
         * ``output_hint``：每轮都加，提醒她结尾给 `[[pmind_next:时间|话题]]`；
-        * ``wake_hint``：只在 pmind 到点唤醒那一轮加，说明"你自己醒来"并带上上次念头。
+        * ``wake_hint``：只在 pmind **对话轮** 到点唤醒那一轮加，说明"你自己醒来"并带上上次念头；
+          爱好轮/临时提醒轮不注入（它们有自己的爱好块/备注）。
         """
         if not self.settings.enabled:
             return
@@ -458,7 +459,8 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
             since = str(wake_extra.get("since") or "").strip()
             kind = str(wake_extra.get("kind") or "dialogue")
             template = self.settings.wake_hint or ""
-            if template:
+            # 只在对话轮注入：爱好轮有自己的爱好块，临时提醒轮有备注，不需要唤醒说明
+            if template and kind == jobs_mod.KIND_DIALOGUE:
                 rendered = template
                 if topic:
                     rendered = rendered.replace("{topic}", topic)

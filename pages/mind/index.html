@@ -96,7 +96,7 @@
       <h2 style="margin-top: 0">提示词（可改，可恢复默认）</h2>
       <div class="sub" style="margin-bottom: 8px">
         按注入顺序排列：<b>wake_prompt</b>（到点唤醒时进事件队列的那句，最先）→
-        <b>wake_hint</b>（仅到点唤醒轮注入）→ <b>hobby_hint</b>（仅爱好轮注入）→
+        <b>wake_hint</b>（仅对话轮唤醒注入；爱好/临时轮不注入）→ <b>hobby_hint</b>（仅爱好轮注入）→
         <b>output_hint</b>（每轮都注入，最后）。
         占位符：wake_prompt 可用 <code>{label}</code> / <code>{kind}</code> / <code>{note}</code> / <code>{link}</code>；
         wake_hint 可用 <code>{topic}</code> / <code>{since}</code> / <code>{kind}</code>。
@@ -111,7 +111,7 @@
           </div>
         </div>
         <div class="field">
-          <span>② wake_hint（仅到点唤醒轮注入）</span>
+          <span>② wake_hint（仅对话轮唤醒注入）</span>
           <textarea id="cfg-wake-hint" rows="5" style="width: 100%"></textarea>
           <div class="actions">
             <button class="primary" id="btn-save-wake-hint">保存</button>

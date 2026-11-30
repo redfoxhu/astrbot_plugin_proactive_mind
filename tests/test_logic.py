@@ -977,6 +977,27 @@ class ScheduleToolTests(unittest.TestCase):
         self.assertIn("intent=intent or summary or None", src)
 
 
+class WakeHintScopeTests(unittest.TestCase):
+    """wake_hint 只在对话轮注入；爱好轮/临时轮不注入。"""
+
+    def test_dialogue_only_guard(self) -> None:
+        src = (PLUGIN_ROOT / "main.py").read_text(encoding="utf-8")
+        self.assertIn(
+            "if template and kind == jobs_mod.KIND_DIALOGUE:", src
+        )
+
+    def test_schema_says_dialogue_only(self) -> None:
+        import json
+        schema = json.loads((PLUGIN_ROOT / "_conf_schema.json").read_text(encoding="utf-8"))
+        hint = schema["mind"]["items"]["wake_hint"]["hint"]
+        self.assertIn("对话轮", hint)
+        self.assertIn("爱好轮", hint)
+
+    def test_panel_label_mentions_dialogue_only(self) -> None:
+        html = (PLUGIN_ROOT / "pages" / "mind" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("wake_hint（仅对话轮唤醒注入）", html)
+
+
 class WakePromptTests(unittest.TestCase):
     """到点唤醒的 prompt 模板（mind.wake_prompt）可改，且有占位符约定。"""
 
