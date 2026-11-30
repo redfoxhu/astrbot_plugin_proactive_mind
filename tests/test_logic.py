@@ -977,6 +977,27 @@ class ScheduleToolTests(unittest.TestCase):
         self.assertIn("intent=intent or summary or None", src)
 
 
+class WakePromptTests(unittest.TestCase):
+    """到点唤醒的 prompt 模板（mind.wake_prompt）可改，且有占位符约定。"""
+
+    def test_default_template(self) -> None:
+        self.assertEqual(make_settings().wake_prompt, "[系统唤醒] 主动心智·{label}到点")
+
+    def test_custom_template_and_fallback(self) -> None:
+        s = make_settings(**{"mind.wake_prompt": "  到点了，回来看一眼（{label}）  "})
+        self.assertEqual(s.wake_prompt, "到点了，回来看一眼（{label}）")
+        # 空值回退默认
+        self.assertEqual(make_settings(**{"mind.wake_prompt": "   "}).wake_prompt, "[系统唤醒] 主动心智·{label}到点")
+
+    def test_placeholders_documented_in_schema(self) -> None:
+        import json
+        schema = json.loads((PLUGIN_ROOT / "_conf_schema.json").read_text(encoding="utf-8"))
+        item = schema["mind"]["items"]["wake_prompt"]
+        for token in ("{label}", "{kind}", "{note}", "{link}"):
+            self.assertIn(token, item["hint"])
+        self.assertIn("wake_prompt", (PLUGIN_ROOT / "main.py").read_text(encoding="utf-8"))
+
+
 class ServeSessionsTests(unittest.TestCase):
     """会话白名单：只服务指定会话，空 umo 不再回退到别的会话。"""
 

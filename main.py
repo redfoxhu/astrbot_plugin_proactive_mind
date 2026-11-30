@@ -46,7 +46,7 @@ from .core.tools import (
 )
 
 PLUGIN_NAME = "astrbot_plugin_proactive_mind"
-PLUGIN_VERSION = "0.6.3"
+PLUGIN_VERSION = "0.6.4"
 
 _BV_RE = links.BV_RE
 
@@ -270,6 +270,17 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
     # ------------------------------------------------------------------
     # 会话白名单：只服务指定会话，避免在群/别人私聊里主动开口
     # ------------------------------------------------------------------
+    def _looks_like_own_wake(self, text: str) -> bool:
+        """按配置的 wake_prompt 判断是不是本插件投递的唤醒（用户改模板后仍能识别）。"""
+        stripped = str(text or "").strip()
+        if not stripped:
+            return False
+        template = (self.settings.wake_prompt or "").strip()
+        if not template:
+            return False
+        prefix = template.split("{", 1)[0].strip()
+        return bool(prefix) and stripped.startswith(prefix)
+
     def serve_sessions(self) -> list[str]:
         """配置里的服务会话列表（空 = 不限制）。"""
         raw = self.settings.serve_sessions
@@ -832,11 +843,15 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
         if not await self.ensure_initialized():
             return
 
-        # 其他插件的定时器塞进来的 "[系统唤醒] 备注: …" 不是用户发言
+        # 其他插件的定时器塞进来的 "[系统唤醒] 备注: …" 不是用户发言；
+        # 我们自己投递的唤醒（无论用户把 wake_prompt 改成什么）也一律不算用户发言。
         message_str = ""
         with contextlib.suppress(Exception):
             message_str = str(getattr(event, "message_str", "") or "")
-        if flow_mod.is_system_note(message_str):
+        own_wake = False
+        with contextlib.suppress(Exception):
+            own_wake = isinstance(event.get_extra(self.PMIND_WAKE_EXTRA), dict)
+        if own_wake or flow_mod.is_system_note(message_str) or self._looks_like_own_wake(message_str):
             self._cache_bot_identity(event, self.store.session(umo))
             await self._save_state()
             return
@@ -1258,9 +1273,7 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
                 jobs_mod.KIND_DIALOGUE: "对话节奏",
                 jobs_mod.KIND_HOBBY: "爱好",
             }.get(kind, "临时提醒")
-            message = f"[系统唤醒] 主动心智·{label}到点"
-            if note:
-                message += f"｜备注：{note}"
+            template = self.settings.wake_prompt or "[系统唤醒] 主动心智·{label}到点"
             # 目标视频：只有爱好轮（或明确指向爱好的临时提醒）才带，
             # 否则对话/普通临时提醒会被视频插件误当成"要解析视频"。
             hobby_job = jobs.get(jobs_mod.KIND_HOBBY, {}) or {}
@@ -1275,17 +1288,30 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
                 link = watch
             else:
                 link = ""
-            part = int(hobby_job.get("watch_part") or 0)
-            if link and part > 1 and "?p=" not in link:
+            part_hint = int(hobby_job.get("watch_part") or 0)
+            if link and part_hint > 1 and "?p=" not in link:
                 bv = _BV_RE.search(link)
                 if bv:
-                    link = f"https://www.bilibili.com/video/{bv.group(0)}/?p={part}"
+                    link = f"https://www.bilibili.com/video/{bv.group(0)}/?p={part_hint}"
             # 一致性硬校验：消息里的 BV+P 必须和 intent 的一致，否则重排成同一个
             intent_link = _extract_video_link(str(hobby_job.get("intent") or ""))
             if link and intent_link and link != intent_link:
                 link = intent_link
                 self.log.info(f"[proactive_mind] 目标视频与 intent 不一致，改用 intent 的 → {link}")
-            if link:
+            # 按模板渲染：{label}/{kind}/{note}/{link}；模板没写占位符就按老习惯追加
+            fields = {
+                "label": label,
+                "kind": str(kind),
+                "note": note or "",
+                "link": link or "",
+            }
+            message = template
+            for key, value in fields.items():
+                message = message.replace("{" + key + "}", value)
+            message = message.strip()
+            if note and "{note}" not in template:
+                message += f"｜备注：{note}"
+            if link and "{link}" not in template:
                 message += f"\n目标视频：{link}"
             extras = {
                 self.PMIND_WAKE_EXTRA: {

@@ -103,6 +103,8 @@ DEFAULTS: dict[str, dict[str, Any]] = {
             "时间必须具体（+30m / +2h / 明天09:00 这种），话题是下次想说的话（≤20 字）。"
             "这行用户看不到，别只写这一行——正文不能省。"
         ),
+        # 到点唤醒时进事件队列的那句 prompt（用户可改；支持 {label}/{note}/{link}/{kind}）
+        "wake_prompt": "[系统唤醒] 主动心智·{label}到点",
         # 仅“到点唤醒”那一轮注入
         "wake_hint": (
             "这是你自己到点醒来，没有人在跟你说话。\n"
@@ -650,6 +652,13 @@ class Settings:
     def output_hint(self) -> str:
         """每轮注入的"结尾给时间+话题"提醒（空=不注入）。"""
         return as_str(self.raw("mind", "output_hint"), "")
+
+    @property
+    def wake_prompt(self) -> str:
+        """到点唤醒的事件 prompt 模板（可用 {label}/{note}/{link}/{kind}）。"""
+        raw = self.raw("mind", "wake_prompt")
+        text = str(raw).strip() if raw is not None else ""
+        return text or "[系统唤醒] 主动心智·{label}到点"
 
     @property
     def wake_hint(self) -> str:
