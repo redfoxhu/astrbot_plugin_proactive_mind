@@ -202,11 +202,7 @@ class SdGenerateTool(FunctionTool[AstrAgentContext]):
 
     plugin: Any = None
     name: str = "sd_generate"
-    description: str = (
-        "用本地 Stable Diffusion 画一张图，并直接把图片发给主人（同时存到插件数据目录 sd/）。这是唯一能发图给主人的生图工具。"
-        "prompt 用英文 danbooru 标签最准（例：1girl, solo, long hair, sitting on bed）。"
-        "想画她自己或某个角色时，把外貌特征写进 prompt。"
-    )
+    description: str = ""
     parameters: dict[str, Any] = field(
         default_factory=lambda: {
             "type": "object",
@@ -355,13 +351,26 @@ class SdLookTool(FunctionTool[AstrAgentContext]):
         return text
 
 
+def _generate_description(plugin: Any) -> str:
+    """按配置拼 sd_generate 的工具描述（示例来自 mind.sd_prompt_example）。"""
+    example = "1girl, solo, long hair, sitting on bed"
+    with contextlib.suppress(Exception):
+        example = plugin.settings.sd_prompt_example or example
+    return (
+        "用本地 Stable Diffusion 画一张图，并直接把图片发给主人"
+        "（同时存到插件数据目录 sd/）。这是唯一能发图给主人的生图工具。"
+        f"prompt 用英文 danbooru 标签最准（例：{example}）。"
+        "想画她自己或某个角色时，把外貌特征写进 prompt。"
+    )
+
+
 def build_sd_tools(plugin: Any) -> list[Any]:
     """按开关决定要不要暴露看图工具（关掉 mind.sd_self_check 时连 sd_look 一起不注册，
     省掉工具 schema 与识图 token）。"""
     tools: list[Any] = [
         SdCheckTool(plugin=plugin),
         SdModelsTool(plugin=plugin),
-        SdGenerateTool(plugin=plugin),
+        SdGenerateTool(plugin=plugin, description=_generate_description(plugin)),
     ]
     if _self_check_enabled(plugin):
         tools.append(SdLookTool(plugin=plugin))

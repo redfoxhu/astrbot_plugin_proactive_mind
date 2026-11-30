@@ -852,6 +852,7 @@
     var s = (data && data.settings) || {};
     var defaults = (data && data.hint_defaults) || {};
     setValue("cfg-wake-prompt", s.wake_prompt || "");
+    setValue("cfg-sd-prompt-example", s.sd_prompt_example || "");
     setValue("cfg-output-hint", s.output_hint || "");
     setValue("cfg-wake-hint", s.wake_hint || "");
     setValue("cfg-hobby-hint", s.hobby_hint || "");
@@ -864,6 +865,39 @@
     var resetOutput = document.getElementById("btn-reset-output-hint");
     var resetWake = document.getElementById("btn-reset-wake-hint");
     if (!saveOutput || !saveWake) return;
+
+    var saveSdExample = document.getElementById("btn-save-sd-prompt-example");
+    var resetSdExample = document.getElementById("btn-reset-sd-prompt-example");
+    if (saveSdExample) {
+      saveSdExample.addEventListener("click", function () {
+        apiPost("config/patch", {
+          patch: {
+            "mind.sd_prompt_example": document.getElementById("cfg-sd-prompt-example").value,
+          },
+        })
+          .then(function () {
+            toast("sd_prompt_example 已保存（重载插件后作用于工具说明）");
+            return load();
+          })
+          .catch(function (error) {
+            toast(error.message, true);
+          });
+      });
+    }
+    if (resetSdExample) {
+      resetSdExample.addEventListener("click", function () {
+        var value = (view.hintDefaults || {}).sd_prompt_example || "";
+        document.getElementById("cfg-sd-prompt-example").value = value;
+        apiPost("config/patch", { patch: { "mind.sd_prompt_example": value } })
+          .then(function () {
+            toast("已恢复默认 sd_prompt_example");
+            return load();
+          })
+          .catch(function (error) {
+            toast(error.message, true);
+          });
+      });
+    }
 
     var saveWakePrompt = document.getElementById("btn-save-wake-prompt");
     var resetWakePrompt = document.getElementById("btn-reset-wake-prompt");

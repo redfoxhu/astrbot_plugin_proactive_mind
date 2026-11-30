@@ -545,6 +545,12 @@
         "hint": "可用占位符：{label} 周期名（对话节奏/爱好/临时提醒）、{kind} 类型代号、{note} 备注、{link} 目标视频链接。默认「[系统唤醒] 主动心智·{label}到点」。模板里没写 {note}/{link} 时，备注与目标视频仍会按原样追加在后面（加了占位符则只按模板来）。改掉开头的“[系统唤醒]”也不会被当成用户消息：插件会按模板前缀与自己投递的 extras 识别唤醒。",
         "type": "text",
         "default": "[系统唤醒] 主动心智·{label}到点"
+      },
+      "sd_prompt_example": {
+        "description": "生图工具描述里的提示词示例",
+        "hint": "这段示例写在 sd_generate 的工具说明里，她照着它决定怎么写 prompt。改成你希望的写法（例如更具体的 danbooru 标签串）会直接影响她出图的风格。留空则用内置默认。",
+        "type": "text",
+        "default": "1girl, solo, long hair, sitting on bed"
       }
     }
   },

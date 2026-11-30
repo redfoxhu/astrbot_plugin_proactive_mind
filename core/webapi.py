@@ -53,6 +53,7 @@ CONFIG_PATCH_WHITELIST = {
     "mind.temp_execute",
     "mind.hobby_execute",
     "mind.wake_prompt",
+    "mind.sd_prompt_example",
     "mind.output_hint",
     "mind.synthetic_admin",
     "mind.wake_hint",
@@ -636,6 +637,7 @@ class PageApi:
                 "provisional_enabled": settings.provisional_enabled,
                 "synthetic_admin": settings.synthetic_admin,
                 "wake_prompt": settings.wake_prompt,
+                "sd_prompt_example": settings.sd_prompt_example,
                 "output_hint": settings.output_hint,
                 "wake_hint": settings.wake_hint,
                 "hobby_hint": settings.hobby_hint,
@@ -653,6 +655,11 @@ class PageApi:
                 "cleanup_pattern": settings.outbound_cleanup_pattern,
             },
             "hint_defaults": {
+                "sd_prompt_example": str(
+                    (settings_defaults.get("mind") or {}).get(
+                        "sd_prompt_example", "1girl, solo, long hair, sitting on bed"
+                    )
+                ),
                 "wake_prompt": str(
                     (settings_defaults.get("mind") or {}).get(
                         "wake_prompt", "[系统唤醒] 主动心智·{label}到点"

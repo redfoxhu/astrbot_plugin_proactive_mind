@@ -91,6 +91,8 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     "lm_patch_enabled": False,
     # 她生成的图要不要自己看一眼（用多模态模型回读，返回【画面自检】）
     "sd_self_check": True,
+    # 生图工具描述里的提示词示例（影响她写 prompt 的风格，可改）
+    "sd_prompt_example": "1girl, solo, long hair, sitting on bed",
     "merge_hobby_topic_into_dialogue": True,
     "merge_hobby_time_into_dialogue": True,
         # 投递后等这么久还没回复，才补垫保底（秒）
@@ -730,6 +732,13 @@ class Settings:
     @property
     def bili_auth_alert(self) -> bool:
         return as_bool(self.raw("mind", "bili_auth_alert"), True)
+
+    @property
+    def sd_prompt_example(self) -> str:
+        """sd_generate 工具描述里的提示词示例（空则用内置默认）。"""
+        raw = self.raw("mind", "sd_prompt_example")
+        text = str(raw).strip() if raw is not None else ""
+        return text or "1girl, solo, long hair, sitting on bed"
 
     @property
     def sd_self_check(self) -> bool:

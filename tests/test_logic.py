@@ -961,8 +961,8 @@ class SdSelfCheckSettingTests(unittest.TestCase):
         src = (PLUGIN_ROOT / "core" / "sd_tools.py").read_text(encoding="utf-8")
         self.assertIn("if _self_check_enabled(plugin):", src)
         self.assertIn("tools.append(SdLookTool(plugin=plugin))", src)
-        # sd_generate 仍然无条件注册
-        self.assertIn("SdGenerateTool(plugin=plugin),", src)
+        # sd_generate 仍然无条件注册（描述按配置生成）
+        self.assertIn("SdGenerateTool(plugin=plugin, description=_generate_description(plugin))", src)
 
 
 class ScheduleToolTests(unittest.TestCase):
@@ -975,6 +975,33 @@ class ScheduleToolTests(unittest.TestCase):
         self.assertNotIn("创建爱好节奏前的本轮总结", src)
         # 爱好分支仍然要把 intent 落进 job
         self.assertIn("intent=intent or summary or None", src)
+
+
+class SdPromptExampleTests(unittest.TestCase):
+    """sd_generate 工具描述里的示例可配置（mind.sd_prompt_example）。"""
+
+    def test_default_example(self) -> None:
+        self.assertEqual(
+            make_settings().sd_prompt_example, "1girl, solo, long hair, sitting on bed"
+        )
+
+    def test_custom_and_fallback(self) -> None:
+        s = make_settings(**{"mind.sd_prompt_example": "  1girl, solo, nude  "})
+        self.assertEqual(s.sd_prompt_example, "1girl, solo, nude")
+        self.assertEqual(
+            make_settings(**{"mind.sd_prompt_example": "   "}).sd_prompt_example,
+            "1girl, solo, long hair, sitting on bed",
+        )
+
+    def test_description_built_from_setting(self) -> None:
+        src = (PLUGIN_ROOT / "core" / "sd_tools.py").read_text(encoding="utf-8")
+        self.assertIn("def _generate_description(plugin: Any) -> str:", src)
+        self.assertIn("plugin.settings.sd_prompt_example", src)
+        self.assertIn("SdGenerateTool(plugin=plugin, description=_generate_description(plugin))", src)
+
+    def test_panel_has_field(self) -> None:
+        html = (PLUGIN_ROOT / "pages" / "mind" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('id="cfg-sd-prompt-example"', html)
 
 
 class WakeHintScopeTests(unittest.TestCase):
