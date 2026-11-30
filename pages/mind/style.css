@@ -535,3 +535,39 @@ button.danger:hover {
 .panel-row .panel-hints .grid-2 .actions {
   margin-top: 6px;
 }
+
+/* —— 提示词板块置顶：一行五列（①②③④⑤ 从左往右） —— */
+.hints-row {
+  grid-template-columns: 1fr;
+  margin-bottom: 10px;
+}
+.hints-row .grid {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px 12px;
+  align-items: start;
+}
+.hints-row .field textarea {
+  min-height: 76px;
+  resize: vertical;
+}
+/* 窄屏自动折行，避免挤压 */
+@media (max-width: 1280px) {
+  .hints-row .grid {
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  }
+}
+
+/* —— 全局节奏 + 出站：一左一右、等高 —— */
+.panel-row.two-col {
+  grid-template-columns: 1fr 1fr;
+  align-items: stretch;
+}
+.panel-row.two-col > .panel {
+  height: 100%;
+  box-sizing: border-box;
+}
+@media (max-width: 1000px) {
+  .panel-row.two-col {
+    grid-template-columns: 1fr;
+  }
+}

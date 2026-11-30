@@ -977,6 +977,32 @@ class ScheduleToolTests(unittest.TestCase):
         self.assertIn("intent=intent or summary or None", src)
 
 
+class PanelLayoutTests(unittest.TestCase):
+    """面板布局：提示词置顶横排（1-5），全局节奏与出站左右等高。"""
+
+    def test_hints_section_comes_first(self) -> None:
+        html = (PLUGIN_ROOT / "pages" / "mind" / "index.html").read_text(encoding="utf-8")
+        hints_at = html.index("提示词（可改，可恢复默认）")
+        global_at = html.index("全局节奏")
+        outbound_at = html.index("出站文本处理")
+        self.assertLess(hints_at, global_at)
+        self.assertLess(global_at, outbound_at)
+
+    def test_five_inputs_in_order(self) -> None:
+        html = (PLUGIN_ROOT / "pages" / "mind" / "index.html").read_text(encoding="utf-8")
+        idx = [
+            html.index('id="cfg-%s"' % name)
+            for name in ("wake-prompt", "wake-hint", "hobby-hint", "output-hint", "sd-prompt-example")
+        ]
+        self.assertEqual(idx, sorted(idx))
+
+    def test_css_has_layout_rules(self) -> None:
+        css = (PLUGIN_ROOT / "pages" / "mind" / "style.css").read_text(encoding="utf-8")
+        self.assertIn("repeat(5, minmax(0, 1fr))", css)
+        self.assertIn("align-items: stretch", css)
+        self.assertIn(".panel-row.two-col", css)
+
+
 class SdPromptExampleTests(unittest.TestCase):
     """sd_generate 工具描述里的示例可配置（mind.sd_prompt_example）。"""
 
