@@ -851,6 +851,7 @@
   function renderHints(data) {
     var s = (data && data.settings) || {};
     var defaults = (data && data.hint_defaults) || {};
+    setValue("cfg-wake-prompt", s.wake_prompt || "");
     setValue("cfg-output-hint", s.output_hint || "");
     setValue("cfg-wake-hint", s.wake_hint || "");
     setValue("cfg-hobby-hint", s.hobby_hint || "");
@@ -863,6 +864,37 @@
     var resetOutput = document.getElementById("btn-reset-output-hint");
     var resetWake = document.getElementById("btn-reset-wake-hint");
     if (!saveOutput || !saveWake) return;
+
+    var saveWakePrompt = document.getElementById("btn-save-wake-prompt");
+    var resetWakePrompt = document.getElementById("btn-reset-wake-prompt");
+    if (saveWakePrompt) {
+      saveWakePrompt.addEventListener("click", function () {
+        apiPost("config/patch", {
+          patch: { "mind.wake_prompt": document.getElementById("cfg-wake-prompt").value },
+        })
+          .then(function () {
+            toast("wake_prompt 已保存");
+            return load();
+          })
+          .catch(function (error) {
+            toast(error.message, true);
+          });
+      });
+    }
+    if (resetWakePrompt) {
+      resetWakePrompt.addEventListener("click", function () {
+        var value = (view.hintDefaults || {}).wake_prompt || "";
+        document.getElementById("cfg-wake-prompt").value = value;
+        apiPost("config/patch", { patch: { "mind.wake_prompt": value } })
+          .then(function () {
+            toast("已恢复默认 wake_prompt");
+            return load();
+          })
+          .catch(function (error) {
+            toast(error.message, true);
+          });
+      });
+    }
 
     saveOutput.addEventListener("click", function () {
       apiPost("config/patch", {

@@ -52,6 +52,7 @@ CONFIG_PATCH_WHITELIST = {
     "mind.dialogue_execute",
     "mind.temp_execute",
     "mind.hobby_execute",
+    "mind.wake_prompt",
     "mind.output_hint",
     "mind.synthetic_admin",
     "mind.wake_hint",
@@ -634,6 +635,7 @@ class PageApi:
                 "hobby_execute": settings.hobby_execute,
                 "provisional_enabled": settings.provisional_enabled,
                 "synthetic_admin": settings.synthetic_admin,
+                "wake_prompt": settings.wake_prompt,
                 "output_hint": settings.output_hint,
                 "wake_hint": settings.wake_hint,
                 "hobby_hint": settings.hobby_hint,
@@ -651,6 +653,11 @@ class PageApi:
                 "cleanup_pattern": settings.outbound_cleanup_pattern,
             },
             "hint_defaults": {
+                "wake_prompt": str(
+                    (settings_defaults.get("mind") or {}).get(
+                        "wake_prompt", "[系统唤醒] 主动心智·{label}到点"
+                    )
+                ),
                 "output_hint": str(
                     (settings_defaults.get("mind") or {}).get("output_hint", "")
                 ),
