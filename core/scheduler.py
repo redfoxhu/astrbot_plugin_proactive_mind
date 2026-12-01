@@ -201,6 +201,7 @@ class WakeScheduler:
         sessions: dict[str, dict[str, Any]],
         *,
         catch_up: bool,
+        catch_up_delay_minutes: int = 0,
         default_interval_minutes: int,
         min_interval_minutes: int,
         hobby_default_interval_minutes: int | None = None,
@@ -222,8 +223,9 @@ class WakeScheduler:
             if when > now:
                 actions[key] = "restored"
             elif catch_up:
-                when = now + timedelta(seconds=10)
-                actions[key] = "catch_up"
+                delay = max(0, min(60, int(catch_up_delay_minutes or 0)))
+                when = now + timedelta(minutes=delay, seconds=0 if delay else 10)
+                actions[key] = "catch_up" if delay == 0 else f"catch_up_delay:{delay}m"
             else:
                 when = now + timedelta(minutes=max(1, int(fallback), int(min_minutes)))
                 actions[key] = "postponed"

@@ -3,7 +3,7 @@
 让 AstrBot 的机器人**自己决定**要不要主动、什么时候再醒、醒了之后干什么、要不要说话。
 v0.5 起按 **对话 / 爱好 / 临时** 三类作业管理节奏，一轮决策只在**同一个上下文**里注入一次人格、一次流水。
 
-- 插件名：`astrbot_plugin_proactive_mind`　版本：`0.6.9`
+- 插件名：`astrbot_plugin_proactive_mind`　版本：`0.6.10`
 - 适配：AstrBot `>= 4.24.0, < 5`（4.29.4 实机验证）
 - 依赖：无第三方包
 
@@ -142,6 +142,10 @@ python -m compileall -q .
 
 ## 更新日志
 
+### 0.6.10
+
+- `wake.catch_up_delay_minutes`（0-60）：补跑不再是"一律立即"，改为按填写的分钟数延后补跑；0 = 立即。
+
 ### 0.6.9
 
 - 面板「会话与三类作业」底部新增两个折叠块：最近三次生图提示词（含失败）与她的工作区产物（从会话卡片移出）。
@@ -210,7 +214,7 @@ python -m compileall -q .
 - 投递去重闸门 `mind.delivery_guard_seconds`：距上次投递过近的触发直接吞掉。
 - 保底改成"宽限期"语义：投递后 `mind.provisional_grace_seconds` 内没有回复才补垫，**她给了下次时间就永不启用**。
 - 启动时清理队列里积压的唤醒事件，避免重载/补跑堆事件导致"每 20 分钟冒一句"。
-- `wake.catch_up_missed_wakes` 默认关闭：过期作业顺延而不是补跑。
+- `wake.catch_up_missed_wakes` 默认关闭：过期作业顺延而不是补跑；开启后按 `wake.catch_up_delay_minutes`（0-60）延后补跑。
 
 **时间与区间**
 

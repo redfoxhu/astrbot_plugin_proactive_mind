@@ -49,6 +49,8 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "min_interval_minutes": 5,
         "max_interval_minutes": 1440,
         "catch_up_missed_wakes": False,
+    # 补跑延迟（分钟，0-60）：0 = 立即补跑
+    "catch_up_delay_minutes": 0,
         "timezone": "",
     },
     "hobby": {
@@ -452,6 +454,11 @@ class Settings:
     def max_interval_minutes(self) -> int:
         low = self.min_interval_minutes
         return as_int(self.raw("wake", "max_interval_minutes"), 1440, low, 1440)
+
+    @property
+    def catch_up_delay_minutes(self) -> int:
+        """补跑延迟（分钟）：过期作业在开启补跑时，延后这么久再跑；0=立即。"""
+        return as_int(self.raw("wake", "catch_up_delay_minutes"), 0, 0, 60)
 
     @property
     def catch_up_missed_wakes(self) -> bool:

@@ -191,7 +191,7 @@
       },
       "catch_up_missed_wakes": {
         "description": "补跑错过的作业",
-        "hint": "启动时过期的作业：开启=立即补跑；关闭=顺延到默认间隔。",
+        "hint": "启动时过期的作业：开启=按下面填的延迟补跑（0 分钟=立即）；关闭=顺延到默认间隔。",
         "type": "bool",
         "default": true
       },
@@ -200,6 +200,12 @@
         "hint": "留空用系统时区；可填 Asia/Shanghai。",
         "type": "string",
         "default": ""
+      },
+      "catch_up_delay_minutes": {
+        "description": "补跑延迟（分钟，0-60）",
+        "hint": "仅在「补跑错过的作业」开启时生效：过期作业会延后这么多分钟再跑；0 = 立即补跑。",
+        "type": "int",
+        "default": 0
       }
     }
   },

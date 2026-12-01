@@ -46,7 +46,7 @@ from .core.tools import (
 )
 
 PLUGIN_NAME = "astrbot_plugin_proactive_mind"
-PLUGIN_VERSION = "0.6.9"
+PLUGIN_VERSION = "0.6.10"
 
 _BV_RE = links.BV_RE
 
@@ -210,6 +210,7 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
                     actions = self.scheduler.restore(
                         self.store.all_sessions(),
                         catch_up=self.settings.catch_up_missed_wakes,
+            catch_up_delay_minutes=self.settings.catch_up_delay_minutes,
                         default_interval_minutes=self.settings.default_interval_minutes,
                         min_interval_minutes=self.settings.min_interval_minutes,
                         hobby_default_interval_minutes=self.settings.hobby_default_interval_minutes,

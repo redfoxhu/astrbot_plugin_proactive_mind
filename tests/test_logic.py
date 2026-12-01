@@ -1120,6 +1120,18 @@ class ServeSessionsTests(unittest.TestCase):
         self.assertIn("_session_error(umo)", src)
 
 
+class CatchUpDelayTests(unittest.TestCase):
+    """补跑延迟：0-60 分钟，越界钳制。"""
+
+    def test_default_zero(self) -> None:
+        self.assertEqual(make_settings().catch_up_delay_minutes, 0)
+
+    def test_custom_and_clamp(self) -> None:
+        self.assertEqual(make_settings(**{"wake.catch_up_delay_minutes": 15}).catch_up_delay_minutes, 15)
+        self.assertEqual(make_settings(**{"wake.catch_up_delay_minutes": 99}).catch_up_delay_minutes, 60)
+        self.assertEqual(make_settings(**{"wake.catch_up_delay_minutes": -5}).catch_up_delay_minutes, 0)
+
+
 class AggregateSettingTests(unittest.TestCase):
     """连发聚合：文字/图片双窗口 + 上限，取代旧的 debounce_seconds。"""
 
@@ -2080,6 +2092,61 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(fired, [(UMO, jobs_mod.KIND_TEMP, "t1")])
             self.assertTrue(scheduler.cancel(UMO, kind=jobs_mod.KIND_TEMP, temp_id="t1") is False)
             self.assertTrue(scheduler.cancel(UMO, kind=jobs_mod.KIND_DIALOGUE))
+        finally:
+            await scheduler.shutdown()
+
+    async def test_restore_catch_up_with_delay(self) -> None:
+        """catch_up + 延迟：过期作业延后 N 分钟，而不是立刻补跑。"""
+        from core.scheduler import WakeScheduler
+
+        async def on_fire(umo, kind, temp_id):
+            return
+
+        scheduler = WakeScheduler(on_fire=on_fire, timezone_name="Asia/Shanghai")
+        scheduler.start()
+        try:
+            now = timeutil.now(scheduler.tz)
+            jobs = jobs_mod.default_jobs()
+            jobs["dialogue"]["next_at"] = timeutil.iso(now - timedelta(hours=2))
+            actions = scheduler.restore(
+                {UMO: {"jobs": jobs}},
+                catch_up=True,
+                catch_up_delay_minutes=15,
+                default_interval_minutes=120,
+                min_interval_minutes=5,
+            )
+            self.assertEqual(actions[f"{UMO}|dialogue"], "catch_up_delay:15m")
+            when = scheduler.next_run(UMO, kind=jobs_mod.KIND_DIALOGUE)
+            self.assertIsNotNone(when)
+            delta = (when - timeutil.now(scheduler.tz)).total_seconds()
+            self.assertGreater(delta, 10 * 60)
+            self.assertLessEqual(delta, 16 * 60)
+        finally:
+            await scheduler.shutdown()
+
+    async def test_restore_catch_up_immediate_when_delay_zero(self) -> None:
+        from core.scheduler import WakeScheduler
+
+        async def on_fire(umo, kind, temp_id):
+            return
+
+        scheduler = WakeScheduler(on_fire=on_fire, timezone_name="Asia/Shanghai")
+        scheduler.start()
+        try:
+            now = timeutil.now(scheduler.tz)
+            jobs = jobs_mod.default_jobs()
+            jobs["dialogue"]["next_at"] = timeutil.iso(now - timedelta(hours=2))
+            actions = scheduler.restore(
+                {UMO: {"jobs": jobs}},
+                catch_up=True,
+                catch_up_delay_minutes=0,
+                default_interval_minutes=120,
+                min_interval_minutes=5,
+            )
+            self.assertEqual(actions[f"{UMO}|dialogue"], "catch_up")
+            when = scheduler.next_run(UMO, kind=jobs_mod.KIND_DIALOGUE)
+            delta = (when - timeutil.now(scheduler.tz)).total_seconds()
+            self.assertLess(delta, 60)
         finally:
             await scheduler.shutdown()
 
