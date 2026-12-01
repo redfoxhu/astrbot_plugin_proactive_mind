@@ -46,7 +46,7 @@ from .core.tools import (
 )
 
 PLUGIN_NAME = "astrbot_plugin_proactive_mind"
-PLUGIN_VERSION = "0.6.10"
+PLUGIN_VERSION = "0.6.11"
 
 _BV_RE = links.BV_RE
 
@@ -723,16 +723,41 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
         except Exception:
             return
         if result is None:
+            # 兜底 1：结果对象可能还没挂上，直接从事件里捞文本（流式/延迟拼接的情形）
+            text_now = ""
+            with contextlib.suppress(Exception):
+                text_now = str(event.get_message_str() or "")
+            if "pmind" in text_now.lower():
+                _cleaned, value = timeutil.strip_next_marker(text_now)
+                if value:
+                    with contextlib.suppress(Exception):
+                        event.set_extra("pmind_next_at", value)
+                    self.log.info(f"[proactive_mind] 标记来自事件文本（结果链为空）：{value}")
             return
         chain = getattr(result, "chain", None)
         if not isinstance(chain, list) or not chain:
+            # 兜底 2：结果链为空但文本里有标记 → 解析并记住（正文里的标记抠不掉，交给后续步骤）
+            text_now = ""
+            with contextlib.suppress(Exception):
+                text_now = str(getattr(result, "get_plain_text", lambda: "")() or "")
+            if not text_now:
+                with contextlib.suppress(Exception):
+                    text_now = str(event.get_message_str() or "")
+            if "pmind" in text_now.lower():
+                _cleaned, value = timeutil.strip_next_marker(text_now)
+                if value:
+                    with contextlib.suppress(Exception):
+                        event.set_extra("pmind_next_at", value)
+                    self.log.info(f"[proactive_mind] 标记来自结果文本（链为空）：{value}")
             return
         extracted: str | None = None
         changed = False
+        whole_text = ""
         for component in chain:
             if getattr(component, "type", "") != "Plain":
                 continue
             text = getattr(component, "text", "") or ""
+            whole_text += text
             cleaned, value = timeutil.strip_next_marker(text)
             if value:
                 extracted = value
@@ -807,6 +832,33 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
                 # 同一次投递只记一次账：after_message_sent 在流式回复时会按分片多次触发
                 delivery_stamp = session_now.get("last_delivery_at") or session_now.get("wake_pending_at")
                 if delivery_stamp and session_now.get("recorded_for_delivery") == delivery_stamp:
+                    # 例外：同一次投递的"后续段"里带了新标记（工具循环后再补一句），
+                    # 这时不能整条丢掉 —— 只更新 dialogue 的下次时间/话题，不重记账。
+                    late_marker = None
+                    # 优先看"这条回复正文"里的标记（避免用到上一条留下的旧 extra）
+                    with contextlib.suppress(Exception):
+                        _txt, late_marker = timeutil.strip_next_marker(self._sent_text(event))
+                    if not late_marker:
+                        with contextlib.suppress(Exception):
+                            late_marker = event.get_extra("pmind_next_at")
+                    if late_marker:
+                        self.log.info(
+                            f"[proactive_mind] 重复投递但带新标记，只更新节奏：{late_marker}"
+                        )
+                        if self.engine is not None:
+                            with contextlib.suppress(Exception):
+                                await self.engine.record_main_agent_reply(
+                                    umo,
+                                    kind=str(wake_extra.get("kind") or jobs_mod.KIND_DIALOGUE),
+                                    text=self._sent_text(event),
+                                    marker=late_marker,
+                                    temp_id=wake_extra.get("temp_id") or None,
+                                    note="主 Agent 续段补标记（只更新节奏）",
+                                    marker_from_think=bool(
+                                        event.get_extra("pmind_next_from_think")
+                                    ),
+                                )
+                        return
                     self.log.info(
                         f"[proactive_mind] 跳过重复记账：本次投递 {delivery_stamp} 已记过"
                     )

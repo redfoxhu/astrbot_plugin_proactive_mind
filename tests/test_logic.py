@@ -977,6 +977,32 @@ class ScheduleToolTests(unittest.TestCase):
         self.assertIn("intent=intent or summary or None", src)
 
 
+class LateMarkerTests(unittest.TestCase):
+    """同一次投递的续段带标记 / 结果链为空时的兜底解析。"""
+
+    def test_duplicate_gate_has_late_marker_branch(self) -> None:
+        src = (PLUGIN_ROOT / "main.py").read_text(encoding="utf-8")
+        self.assertIn("重复投递但带新标记，只更新节奏", src)
+        self.assertIn("late_marker", src)
+        # 只在更新节奏，不再重记账
+        self.assertIn("只更新节奏", src)
+
+    def test_decorating_has_chain_fallbacks(self) -> None:
+        src = (PLUGIN_ROOT / "main.py").read_text(encoding="utf-8")
+        self.assertIn("标记来自事件文本（结果链为空）", src)
+        self.assertIn("标记来自结果文本（链为空）", src)
+
+    def test_marker_text_parses_with_topic(self) -> None:
+        cleaned, value = timeutil.strip_next_marker(
+            "正文\n[[pmind_next:2026-12-01 23:05|他没反应就直接坐上去]]"
+        )
+        self.assertTrue(value)
+        when, topic = timeutil.split_marker(value or "")
+        self.assertEqual(when, "2026-12-01 23:05")
+        self.assertEqual(topic, "他没反应就直接坐上去")
+        self.assertNotIn("pmind", cleaned)
+
+
 class SdHistoryTests(unittest.TestCase):
     """最近三次生图提示词 + 工作区产物：两个折叠块，顺序固定。"""
 
