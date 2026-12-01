@@ -46,7 +46,7 @@ from .core.tools import (
 )
 
 PLUGIN_NAME = "astrbot_plugin_proactive_mind"
-PLUGIN_VERSION = "0.6.8"
+PLUGIN_VERSION = "0.6.9"
 
 _BV_RE = links.BV_RE
 

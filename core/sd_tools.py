@@ -249,7 +249,19 @@ class SdGenerateTool(FunctionTool[AstrAgentContext]):
         }
         started = time.time()
         ok, data = await _post("/sdapi/v1/txt2img", payload)
+        base_entry = {
+            "at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "prompt": prompt.strip(),
+            "negative_prompt": payload["negative_prompt"],
+            "width": payload["width"],
+            "height": payload["height"],
+            "steps": payload["steps"],
+            "cfg": payload["cfg_scale"],
+            "sampler": payload["sampler_name"],
+            "seed": payload["seed"],
+        }
         if not ok:
+            record_attempt({**base_entry, "ok": False, "error": str(data)[:300]})
             return f"error: 出图失败：{data}"
         images = data.get("images") or []
         if not images:
@@ -265,6 +277,15 @@ class SdGenerateTool(FunctionTool[AstrAgentContext]):
         except Exception:
             pass
         logger.info(f"[proactive_mind] sd_generate 完成：{target} seed={info.get('seed')}")
+        record_attempt(
+            {
+                **base_entry,
+                "ok": True,
+                "seed": info.get("seed") if info.get("seed") is not None else payload["seed"],
+                "path": str(target),
+                "elapsed": round(time.time() - started, 1),
+            }
+        )
 
         # 自己把图发出去（工具返回值只是文本，图片必须走事件发送）
         sent = await _send_image(context, target)
@@ -349,6 +370,46 @@ class SdLookTool(FunctionTool[AstrAgentContext]):
         if not text:
             return "error: 看图失败（没有视觉模型或调用出错）"
         return text
+
+
+HISTORY_LIMIT = 50
+
+
+def _history_path() -> Path:
+    """生图历史（最近若干次，含失败）：落在插件数据目录下。"""
+    base = _output_dir().parent
+    return base / "sd_history.json"
+
+
+def record_attempt(entry: dict[str, Any]) -> None:
+    """记录一次生图尝试（成功/失败都记），供面板展示最近三次提示词。"""
+    try:
+        path = _history_path()
+        items: list[dict[str, Any]] = []
+        if path.is_file():
+            with contextlib.suppress(Exception):
+                items = json.loads(path.read_text(encoding="utf-8")) or []
+        if not isinstance(items, list):
+            items = []
+        items.append(entry)
+        items = items[-HISTORY_LIMIT:]
+        path.write_text(json.dumps(items, ensure_ascii=False, indent=1), encoding="utf-8")
+    except Exception as exc:  # pragma: no cover - 记录失败不影响出图
+        logger.warning(f"[proactive_mind] 生图历史写入失败：{exc}")
+
+
+def recent_attempts(limit: int = 3) -> list[dict[str, Any]]:
+    """读取最近 N 次生图尝试（新的在前）。"""
+    try:
+        path = _history_path()
+        if not path.is_file():
+            return []
+        items = json.loads(path.read_text(encoding="utf-8")) or []
+        if not isinstance(items, list):
+            return []
+        return list(reversed(items[-limit:]))
+    except Exception:
+        return []
 
 
 def _generate_description(plugin: Any) -> str:

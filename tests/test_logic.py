@@ -977,6 +977,31 @@ class ScheduleToolTests(unittest.TestCase):
         self.assertIn("intent=intent or summary or None", src)
 
 
+class SdHistoryTests(unittest.TestCase):
+    """最近三次生图提示词 + 工作区产物：两个折叠块，顺序固定。"""
+
+    def test_history_recorder_exists(self) -> None:
+        src = (PLUGIN_ROOT / "core" / "sd_tools.py").read_text(encoding="utf-8")
+        self.assertIn("def record_attempt(", src)
+        self.assertIn("def recent_attempts(", src)
+        self.assertIn("HISTORY_LIMIT", src)
+
+    def test_state_exposes_sd_recent(self) -> None:
+        src = (PLUGIN_ROOT / "core" / "webapi.py").read_text(encoding="utf-8")
+        self.assertIn('"sd_recent": _sd_recent(3)', src)
+
+    def test_fold_blocks_order(self) -> None:
+        html = (PLUGIN_ROOT / "pages" / "mind" / "index.html").read_text(encoding="utf-8")
+        a = html.index('id="fold-sd-history"')
+        b = html.index('id="fold-workspace"')
+        self.assertLess(a, b)
+        # 工作区产物不再挂在每个会话卡片里
+        js = (PLUGIN_ROOT / "pages" / "mind" / "app.js").read_text(encoding="utf-8")
+        self.assertNotIn('"<div class=\"jobrow\"><div class=\"jobtitle\">她的工作区产物', js)
+        self.assertIn("function renderWorkspaceFold", js)
+        self.assertIn("function renderSdHistory", js)
+
+
 class PanelLayoutTests(unittest.TestCase):
     """面板布局：提示词置顶横排（1-5），全局节奏与出站左右等高。"""
 

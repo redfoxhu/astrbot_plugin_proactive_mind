@@ -533,9 +533,6 @@
       '<div class="jobrow"><div class="jobtitle">爱好轮上下文</div><div class="jobbody">' +
       renderHobbyContext(session) +
       "</div></div>" +
-      '<div class="jobrow"><div class="jobtitle">她的工作区产物</div><div class="jobbody">' +
-      renderWorkspace(session) +
-      "</div></div>" +
       '<div class="jobrow"><div class="jobtitle">上下文</div><div class="jobbody">' +
       staleNote + lastSent +
       '<div class="meta">最近一条对话</div>' + lastDialogue +
@@ -547,6 +544,57 @@
     );
   }
 
+  function renderSdHistory(items) {
+    var host = document.getElementById("sd-history");
+    if (!host) return;
+    if (!items || !items.length) {
+      host.innerHTML = '<div class="empty">还没有生图记录（成功/失败都会记）</div>';
+      return;
+    }
+    host.innerHTML = items
+      .map(function (it, i) {
+        var ok = it.ok !== false;
+        var badge = ok ? '<span class="badge ok">成功</span>' : '<span class="badge fail">失败</span>';
+        var head =
+          '<div class="sd-head">' + badge +
+          '<span class="meta">' + esc(it.at || "-") + "</span>" +
+          '<span class="meta">' + esc((it.width || "?") + "×" + (it.height || "?")) + "</span>" +
+          '<span class="meta">steps ' + esc(String(it.steps || "?")) + "</span>" +
+          '<span class="meta">cfg ' + esc(String(it.cfg || "?")) + "</span>" +
+          '<span class="meta">' + esc(it.sampler || "-") + "</span>" +
+          (ok ? '<span class="meta">seed ' + esc(String(it.seed || "-")) + "</span>"
+              : '<span class="meta">' + esc(it.error || "错误") + "</span>") +
+          "</div>";
+        var prompt = '<div class="sd-prompt">' + esc(it.prompt || "") + "</div>";
+        var neg = it.negative_prompt
+          ? '<div class="sd-prompt" style="opacity:.75">negative: ' + esc(it.negative_prompt) + "</div>"
+          : "";
+        return '<div class="sd-item">' + head + prompt + neg + "</div>";
+      })
+      .join("");
+    var fold = document.getElementById("fold-sd-history");
+    if (fold && items.length === 1) fold.open = true;
+  }
+
+  function renderWorkspaceFold(sessions) {
+    var host = document.getElementById("workspace");
+    if (!host) return;
+    if (!sessions || !sessions.length) {
+      host.innerHTML = '<div class="empty">还没有会话记录</div>';
+      return;
+    }
+    host.innerHTML = sessions
+      .map(function (session) {
+        return (
+          '<div class="sd-item"><div class="sd-head"><span class="umo">' +
+          esc(session.umo || "-") + "</span></div>" +
+          renderWorkspace(session) +
+          "</div>"
+        );
+      })
+      .join("");
+  }
+
   function renderSessions(data) {
     var host = document.getElementById("sessions");
     var sessions = data.sessions || [];
@@ -554,6 +602,8 @@
       host.innerHTML = '<div class="empty">还没有会话记录。</div>';
       return;
     }
+    renderSdHistory(data.sd_recent || []);
+    renderWorkspaceFold(sessions);
     host.innerHTML = sessions
       .map(function (session) {
         return renderSession(session, data.settings || {});

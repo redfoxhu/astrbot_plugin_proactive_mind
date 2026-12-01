@@ -115,6 +115,17 @@ _BOILERPLATE_REASONS = (
 )
 
 
+
+
+def _sd_recent(limit: int = 3) -> list[dict[str, Any]]:
+    """最近几次生图尝试（含失败），读插件数据目录里的 sd_history.json。"""
+    try:
+        from . import sd_tools
+
+        return sd_tools.recent_attempts(limit)
+    except Exception:
+        return []
+
 def _is_boilerplate_reason(reason: str) -> bool:
     """结构性套话（不含判断信息）不参与"复读"比对。"""
     text = reason.strip()
@@ -675,6 +686,7 @@ class PageApi:
                     (settings_defaults.get("mind") or {}).get("hobby_hint", "")
                 ),
             },
+            "sd_recent": _sd_recent(3),
             "sessions": sessions,
             "traces": self._mark_duplicates(store.traces(20)),
         }

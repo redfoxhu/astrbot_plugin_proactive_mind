@@ -571,3 +571,51 @@ button.danger:hover {
     grid-template-columns: 1fr;
   }
 }
+
+/* —— 可折叠块（生图提示词 / 工作区产物） —— */
+details.fold {
+  margin-top: 10px;
+  background: var(--pm-surface);
+  border: 1px solid var(--pm-border);
+  border-radius: var(--pm-radius);
+  padding: 8px 12px;
+}
+details.fold > summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--pm-text);
+  outline: none;
+}
+details.fold[open] > summary {
+  margin-bottom: 8px;
+}
+details.fold .fold-body {
+  font-size: 12px;
+  line-height: 1.5;
+}
+details.fold .sd-item {
+  padding: 8px 0;
+  border-top: 1px dashed var(--pm-border);
+}
+details.fold .sd-item:first-child {
+  border-top: none;
+}
+details.fold .sd-item .sd-head {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+details.fold .sd-item .sd-prompt {
+  margin-top: 4px;
+  padding: 6px 8px;
+  background: rgba(127, 127, 127, 0.08);
+  border-radius: 6px;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11.5px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+details.fold .badge.ok { color: #2e7d32; border-color: #2e7d32; }
+details.fold .badge.fail { color: #c62828; border-color: #c62828; }
