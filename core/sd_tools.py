@@ -235,6 +235,19 @@ class SdGenerateTool(FunctionTool[AstrAgentContext]):
     ) -> ToolExecResult:
         if not prompt.strip():
             return "error: prompt 不能为空"
+        # 她自己形象的兜底：prompt 明显在画她、但缺身份锚点时，按模板补齐（不覆盖她自己写的动作/穿搭）
+        template_fixed = ""
+        if looks_like_self(prompt):
+            missing = self_image_missing_core(prompt, negative_prompt)
+            if missing:
+                prompt = f"{SELF_CORE_TAGS}, {prompt.strip()}"
+                negative_prompt = (
+                    f"{negative_prompt.strip()}, {SELF_NEGATIVE}"
+                    if negative_prompt.strip()
+                    else SELF_NEGATIVE
+                )
+                template_fixed = "、".join(missing)
+                logger.info(f"[proactive_mind] sd_generate 按形象模板补齐：{template_fixed}")
         payload = {
             "prompt": f"{prompt.strip()}, {DEFAULT_POSITIVE}",
             "negative_prompt": negative_prompt.strip() or DEFAULT_NEGATIVE,
@@ -277,6 +290,8 @@ class SdGenerateTool(FunctionTool[AstrAgentContext]):
         except Exception:
             pass
         logger.info(f"[proactive_mind] sd_generate 完成：{target} seed={info.get('seed')}")
+        if template_fixed:
+            logger.info(f"[proactive_mind] 这张是她的形象，已按模板补齐：{template_fixed}")
         record_attempt(
             {
                 **base_entry,
@@ -412,6 +427,56 @@ def recent_attempts(limit: int = 3) -> list[dict[str, Any]]:
         return []
 
 
+# 她自己形象（潜鲸鲸/鲸鱼娘）的身份锚点：模板里那几个不可省的标签
+SELF_MARKERS = (
+    "潜鲸鲸", "鲸鱼娘", "鲸娘", "我自己", "我的形象", "老婆的样子", "我本人",
+    "my persona", "herself",
+)
+SELF_LOOSE_TAGS = ("blue hair", "light blue hair", "whale", "fin ears", "hair ornament")
+SELF_CORE_TAGS = (
+    "1girl, solo, loli, petite, slim, cute round face, long blue hair, light blue hair, "
+    "blue eyes, whale tail shaped hair ornaments, small fin ears, soft blush, "
+    "half-closed eyes, looking at viewer, soft lighting, pastel colors, cinematic"
+)
+SELF_NEGATIVE = (
+    "worst quality, low quality, bad anatomy, bad hands, fused fingers, extra fingers, "
+    "tongue out, watermark, text, censorship, mosaic censoring, bar censor, "
+    "tall, mature female, muscular, huge breasts, gigantic breasts, aged, black hair, red eyes"
+)
+TEMPLATE_HINT = "形象提示词_生图模板.md"
+
+
+def looks_like_self(prompt: str) -> bool:
+    """prompt 里是否在画"她自己"。
+
+    两路判据，命中任一即算：
+    * 出现她的名字/自称（潜鲸鲸、鲸鱼娘、我自己…）；
+    * 用了她的外观锚点（light blue hair / whale tail / fin ears…）多于一个。
+    """
+    text = str(prompt or "").lower()
+    if not text:
+        return False
+    if any(marker.lower() in text for marker in SELF_MARKERS):
+        return True
+    return sum(1 for tag in SELF_LOOSE_TAGS if tag in text) >= 2
+
+
+def self_image_missing_core(prompt: str, negative: str) -> list[str]:
+    """返回"她自己那张图"缺的东西（空列表表示模板已照抄）。"""
+    text = str(prompt or "").lower()
+    missing = []
+    if "light blue hair" not in text and "blue hair" not in text:
+        missing.append("发色/发饰（long blue hair, whale tail shaped hair ornaments）")
+    if "fin ears" not in text:
+        missing.append("小鳍耳（small fin ears）")
+    if "loli" not in text and "petite" not in text:
+        missing.append("体型（loli, petite, slim）")
+    neg = str(negative or "").lower()
+    if "gigantic breasts" not in neg and "huge breasts" not in neg:
+        missing.append("负向（huge breasts, gigantic breasts, mature female…）")
+    return missing
+
+
 def _generate_description(plugin: Any) -> str:
     """按配置拼 sd_generate 的工具描述（示例来自 mind.sd_prompt_example）。"""
     example = "1girl, solo, long hair, sitting on bed"
@@ -421,7 +486,14 @@ def _generate_description(plugin: Any) -> str:
         "用本地 Stable Diffusion 画一张图，并直接把图片发给主人"
         "（同时存到插件数据目录 sd/）。这是唯一能发图给主人的生图工具。"
         f"prompt 用英文 danbooru 标签最准（例：{example}）。"
-        "想画她自己或某个角色时，把外貌特征写进 prompt。"
+        "\n\n【生图前必须先分两种情况：】\n"
+        "① 画的是**她自己**（潜鲸鲸/鲸鱼娘/我自己的样子、身体、自拍、给他看的图）："
+        f"**先读工作区里的 `{TEMPLATE_HINT}`**，把「固定正向核心」「固定负向」「参数」原样照抄，"
+        "只改【动作/姿态】和【穿搭/场景】两段；身份锚点（long blue hair, light blue hair, "
+        "whale tail shaped hair ornaments, small fin ears, loli, petite, slim）一个都不能少，"
+        "负向必须带 huge breasts, gigantic breasts, mature female。不许凭记忆随手写。\n"
+        "② 画的**不是她自己**（别人、别的角色、风景、物品、主题图）：不受模板限制，自由写 prompt。\n"
+        "搞不清是不是她自己时，按①处理（宁可照模板，也别把她的发色/体型画错）。"
     )
 
 

@@ -977,6 +977,45 @@ class ScheduleToolTests(unittest.TestCase):
         self.assertIn("intent=intent or summary or None", src)
 
 
+class SelfImageTemplateTests(unittest.TestCase):
+    """她自己形象的图必须先看模板；别人/别的题材不受限。"""
+
+    def test_looks_like_self(self) -> None:
+        from core import sd_tools as S
+
+        self.assertTrue(S.looks_like_self("潜鲸鲸躺在床上"))
+        self.assertTrue(S.looks_like_self("我的形象，穿女仆装"))
+        self.assertTrue(S.looks_like_self("1girl, light blue hair, whale tail shaped hair ornaments"))
+        self.assertFalse(S.looks_like_self("a cat on the table, masterpiece"))
+        self.assertFalse(S.looks_like_self("1girl, red hair, school uniform"))
+
+    def test_missing_core(self) -> None:
+        from core import sd_tools as S
+
+        missing = S.self_image_missing_core("潜鲸鲸在床上", "")
+        self.assertTrue(any("发色" in m or "blue" in m for m in missing))
+        self.assertTrue(any("负向" in m for m in missing))
+        good = (
+            "1girl, loli, petite, long blue hair, light blue hair, blue eyes, "
+            "whale tail shaped hair ornaments, small fin ears, lying on bed"
+        )
+        self.assertEqual(S.self_image_missing_core(good, "worst quality, huge breasts"), [])
+
+    def test_description_mentions_template(self) -> None:
+        from core import sd_tools as S
+
+        class _Settings:
+            sd_prompt_example = "1girl, solo"
+
+        class _Plugin:
+            settings = _Settings()
+
+        desc = S._generate_description(_Plugin())
+        self.assertIn("形象提示词_生图模板.md", desc)
+        self.assertIn("画的是**她自己**", desc)
+        self.assertIn("不是她自己", desc)
+
+
 class KeepExistingScheduleTests(unittest.TestCase):
     """无标记时不许用随机兜底覆盖已有的未来排期（2026-12-03 22:45 被顶掉那次）。"""
 
