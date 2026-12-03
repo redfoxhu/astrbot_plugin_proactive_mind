@@ -1248,6 +1248,54 @@ class SdPromptExampleTests(unittest.TestCase):
         self.assertIn('id="cfg-sd-tool-desc"', html)
 
 
+    def test_keys_exist_in_defaults(self) -> None:
+        """patch 能写的前提是 DEFAULTS 里有这个键（Settings.update 会跳过不认识的键）。"""
+        from core.settings import DEFAULTS
+
+        mind = DEFAULTS["mind"]
+        for key in (
+            "sd_tool_description",
+            "sd_self_hint_enabled",
+            "sd_self_markers",
+            "sd_self_anchor_tags",
+            "sd_self_positive",
+            "sd_self_negative",
+            "sd_self_size",
+            "sd_self_steps",
+            "sd_self_cfg",
+        ):
+            self.assertIn(key, mind, f"{key} 不在 DEFAULTS[mind] 里，面板保存会被静默丢弃")
+        self.assertNotIn("sd_prompt_example", mind)
+
+class PanelPatchWhitelistTests(unittest.TestCase):
+    """面板上能编辑的每个键都必须在 CONFIG_PATCH_WHITELIST 里，否则保存报"没有可修改的配置项"。"""
+
+    def test_sd_keys_whitelisted(self) -> None:
+        src = (PLUGIN_ROOT / "core" / "webapi.py").read_text(encoding="utf-8")
+        block = src.split("CONFIG_PATCH_WHITELIST = {", 1)[1].split("}", 1)[0]
+        for key in (
+            "mind.sd_tool_description",
+            "mind.sd_self_markers",
+            "mind.sd_self_positive",
+            "mind.sd_self_negative",
+            "mind.sd_self_size",
+            "mind.sd_self_steps",
+            "mind.sd_self_cfg",
+        ):
+            self.assertIn(key, block, f"{key} 不在白名单里")
+
+    def test_panel_inputs_all_whitelisted(self) -> None:
+        """app.js 里 patch 的每个键都要在白名单里。"""
+        import re
+
+        src = (PLUGIN_ROOT / "core" / "webapi.py").read_text(encoding="utf-8")
+        block = src.split("CONFIG_PATCH_WHITELIST = {", 1)[1].split("}", 1)[0]
+        js = (PLUGIN_ROOT / "pages" / "mind" / "app.js").read_text(encoding="utf-8")
+        keys = set(re.findall(r'"(mind\.[a-z_0-9]+)"\s*:', js))
+        missing = sorted(k for k in keys if k not in block)
+        self.assertEqual(missing, [], f"面板会提交但不在白名单：{missing}")
+
+
 class PanelScriptIdTests(unittest.TestCase):
     """app.js 里 getElementById 的 id 必须都存在于 index.html。
 

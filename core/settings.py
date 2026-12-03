@@ -103,8 +103,25 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     "lm_patch_enabled": False,
     # 她生成的图要不要自己看一眼（用多模态模型回读，返回【画面自检】）
     "sd_self_check": True,
-    # 生图工具描述里的提示词示例（影响她写 prompt 的风格，可改）
-    "sd_prompt_example": "1girl, solo, long hair, sitting on bed",
+    # 生图工具说明：整段由用户写，原样作为 sd_generate 的 description（空=内置默认）
+    "sd_tool_description": "",
+    # 她自己形象的判定与模板
+    "sd_self_hint_enabled": True,
+    "sd_self_markers": "潜鲸鲸,鲸鱼娘,鲸娘,我自己,我的形象,我本人,老婆的样子",
+    "sd_self_anchor_tags": "blue hair,light blue hair,whale,fin ears,hair ornament",
+    "sd_self_positive": (
+        "1girl, solo, loli, petite, slim, cute round face, long blue hair, light blue hair, "
+        "blue eyes, whale tail shaped hair ornaments, small fin ears, soft blush, "
+        "half-closed eyes, looking at viewer, soft lighting, pastel colors, cinematic"
+    ),
+    "sd_self_negative": (
+        "worst quality, low quality, bad anatomy, bad hands, fused fingers, extra fingers, "
+        "tongue out, watermark, text, censorship, mosaic censoring, bar censor, "
+        "tall, mature female, muscular, huge breasts, gigantic breasts, aged, black hair, red eyes"
+    ),
+    "sd_self_size": "832x1216",
+    "sd_self_steps": 30,
+    "sd_self_cfg": 6.0,
     "merge_hobby_topic_into_dialogue": True,
     "merge_hobby_time_into_dialogue": True,
         # 投递后等这么久还没回复，才补垫保底（秒）
