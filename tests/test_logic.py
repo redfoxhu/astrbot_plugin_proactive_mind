@@ -977,6 +977,26 @@ class ScheduleToolTests(unittest.TestCase):
         self.assertIn("intent=intent or summary or None", src)
 
 
+class CancelOnUserMessageTests(unittest.TestCase):
+    """用户说话时撤掉临近的对话唤醒，别插进她正在跑的轮次（2026-12-03 22:41 那次）。"""
+
+    def test_settings_defaults(self) -> None:
+        s = make_settings()
+        self.assertTrue(s.cancel_on_user_message)
+        self.assertEqual(s.cancel_window_minutes, 15)
+
+    def test_window_clamp(self) -> None:
+        self.assertEqual(make_settings(**{"wake.cancel_window_minutes": 0}).cancel_window_minutes, 1)
+        self.assertEqual(make_settings(**{"wake.cancel_window_minutes": 999}).cancel_window_minutes, 120)
+
+    def test_code_paths(self) -> None:
+        src = (PLUGIN_ROOT / "main.py").read_text(encoding="utf-8")
+        self.assertIn("_cancel_upcoming_dialogue_wake", src)
+        self.assertIn("用户来了，取消", src)
+        self.assertIn('session["agent_busy_at"]', src)
+        self.assertIn("她上一轮还在跑", src)
+
+
 class SelfImageTemplateTests(unittest.TestCase):
     """她自己形象的图必须先看模板；别人/别的题材不受限。"""
 

@@ -46,7 +46,7 @@ from .core.tools import (
 )
 
 PLUGIN_NAME = "astrbot_plugin_proactive_mind"
-PLUGIN_VERSION = "0.6.13"
+PLUGIN_VERSION = "0.6.14"
 
 _BV_RE = links.BV_RE
 
@@ -921,7 +921,10 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
         session["silent_wake_count"] = 0
         session["user_replied_since_last_wake"] = True
         session["last_error"] = None
+        session["agent_busy_at"] = timeutil.iso(now)
         self._cache_bot_identity(event, session)
+        # 人已经在说话了：把临近的那次对话唤醒撤掉，别再插进来打断
+        self._cancel_upcoming_dialogue_wake(umo, session)
         await self._save_state()
 
         if not self.settings.enabled or not self.settings.trigger_on_user_message:
@@ -979,6 +982,32 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
             if name:
                 session["bot_self_name"] = str(name)
 
+    def _cancel_upcoming_dialogue_wake(self, umo: str, session: dict[str, Any]) -> None:
+        """用户说话时撤掉临近的对话唤醒。
+
+        为什么：她在跟人聊，几分钟后再被"到点"叫一次就是重复打断；
+        2026-12-03 22:41 那次，用户刚发消息，22:42 的唤醒照样触发并插进她生图那一轮。
+        """
+        if not self.settings.cancel_on_user_message:
+            return
+        window = int(self.settings.cancel_window_minutes) * 60
+        jobs = jobs_mod.ensure_jobs(session)
+        when = timeutil.from_iso(jobs["dialogue"].get("next_at"))
+        if when is None:
+            return
+        now = timeutil.now(self.scheduler.tz)
+        delta = (when - now).total_seconds()
+        if not (0 <= delta <= window):
+            return
+        jobs["dialogue"]["next_at"] = None
+        session["next_wake_at"] = None
+        session["wake_cancelled_at"] = timeutil.iso(now)
+        self.scheduler.cancel(umo, kind=jobs_mod.KIND_DIALOGUE)
+        self.log.info(
+            f"[proactive_mind] 用户来了，取消 {int(delta)} 秒后的对话唤醒"
+            f"（{timeutil.iso(when)}，窗口 {window // 60} 分钟）"
+        )
+
     def _schedule_user_trigger(
         self,
         umo: str,
@@ -1007,6 +1036,8 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
                     next_at_hint=next_at_hint,
                     main_reply_text=main_reply_text,
                 )
+                self.store.session(umo)["agent_busy_at"] = None
+                await self._save_state()
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001
@@ -1251,6 +1282,18 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
                 await self._postpone_blocked(umo, kind, temp_id, session, jobs, wait)
                 return True
         if kind == jobs_mod.KIND_DIALOGUE:
+            # 她上一轮还在跑（比如 sd_generate 要 60-90 秒）：别插进去，
+            # 顺延一小段再来，否则醒来时正处在工具循环中，脚本会把两轮搅在一起。
+            busy_at = timeutil.from_iso(session.get("agent_busy_at"))
+            if not force and busy_at is not None:
+                busy_age = (now_delivery - busy_at).total_seconds()
+                if 0 <= busy_age < 600:
+                    self.log.info(
+                        f"[proactive_mind] 跳过本次唤醒：她上一轮还在跑（{int(busy_age)} 秒前）"
+                        f"→ 顺延 120 秒后再投递"
+                    )
+                    await self._postpone_blocked(umo, kind, temp_id, session, jobs, 120)
+                    return True
             # 幂等：上一轮唤醒还没被处理完（pending 未清）时不再投递，
             # 否则会一次堆进多条唤醒事件，被管线依次执行、看起来像"连续提前说话"。
             pending_iso = session.get("wake_pending_at")

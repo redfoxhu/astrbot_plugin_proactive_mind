@@ -51,6 +51,9 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "catch_up_missed_wakes": False,
     # 补跑延迟（分钟，0-60）：0 = 立即补跑
     "catch_up_delay_minutes": 0,
+        # 用户说话时是否取消临近的那次对话唤醒
+        "cancel_on_user_message": True,
+        "cancel_window_minutes": 15,
         "timezone": "",
     },
     "hobby": {
@@ -459,6 +462,16 @@ class Settings:
     def catch_up_delay_minutes(self) -> int:
         """补跑延迟（分钟）：过期作业在开启补跑时，延后这么久再跑；0=立即。"""
         return as_int(self.raw("wake", "catch_up_delay_minutes"), 0, 0, 60)
+
+    @property
+    def cancel_on_user_message(self) -> bool:
+        """用户说话时，取消临近的那次对话唤醒（人已经在聊了，不必再被叫醒一次）。"""
+        return as_bool(self.raw("wake", "cancel_on_user_message"), True)
+
+    @property
+    def cancel_window_minutes(self) -> int:
+        """只取消这么多分钟以内的唤醒；更远的不动。"""
+        return as_int(self.raw("wake", "cancel_window_minutes"), 15, 1, 120)
 
     @property
     def catch_up_missed_wakes(self) -> bool:

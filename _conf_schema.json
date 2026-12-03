@@ -206,6 +206,23 @@
         "hint": "仅在「补跑错过的作业」开启时生效：过期作业会延后这么多分钟再跑；0 = 立即补跑。",
         "type": "int",
         "default": 0
+      },
+      "cancel_on_user_message": {
+        "description": "用户说话时取消临近的唤醒",
+        "hint": "开启=你在聊天时，把这么久内（见下一项）即将到点的对话唤醒撤掉，不让它插进她正在跑的轮次；关闭=照旧按原时间唤醒。",
+        "type": "bool",
+        "default": true
+      },
+      "cancel_window_minutes": {
+        "description": "取消窗口（分钟）",
+        "hint": "只取消这么多分钟以内、即将到点的对话唤醒；更远的不动。爱好轮不受影响。（允许范围：1–120）",
+        "type": "int",
+        "default": 15,
+        "slider": {
+          "min": 1,
+          "max": 120,
+          "step": 1
+        }
       }
     }
   },
