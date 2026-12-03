@@ -977,6 +977,14 @@ class ScheduleToolTests(unittest.TestCase):
         self.assertIn("intent=intent or summary or None", src)
 
 
+    def test_cancel_runs_at_message_entry(self) -> None:
+        """撤唤醒必须在"收到消息"那一刻做，而不是等回复送达。"""
+        src = (PLUGIN_ROOT / "main.py").read_text(encoding="utf-8")
+        self.assertIn("_note_user_activity", src)
+        entry = src.split("async def aggregate_user_messages", 1)[1].split("async def ", 1)[0]
+        self.assertIn("_note_user_activity", entry)
+        self.assertIn("_is_wakeup_event", src)
+
 class CancelOnUserMessageTests(unittest.TestCase):
     """用户说话时撤掉临近的对话唤醒，别插进她正在跑的轮次（2026-12-03 22:41 那次）。"""
 

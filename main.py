@@ -46,7 +46,7 @@ from .core.tools import (
 )
 
 PLUGIN_NAME = "astrbot_plugin_proactive_mind"
-PLUGIN_VERSION = "0.6.14"
+PLUGIN_VERSION = "0.6.15"
 
 _BV_RE = links.BV_RE
 
@@ -94,6 +94,11 @@ def _sync_watch_from_plan(jobs: dict[str, Any], intent: str) -> bool:
     hobby["watch_part"] = part or None
     hobby["watch_from"] = "plan"
     return True
+
+
+def _is_wakeup_event(event: Any) -> bool:
+    """事件是不是 AstrBot 的唤醒事件（我们自己的唤醒都走这个类）。"""
+    return type(event).__name__ == "AgentWakeupEvent"
 
 
 class ProactiveMindPlugin(AggregateMixin, star.Star):
@@ -426,9 +431,48 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
     # ------------------------------------------------------------------
     @filter.event_message_type(filter.EventMessageType.ALL, priority=1)
     async def aggregate_user_messages(self, event: AstrMessageEvent) -> None:
-        """连发聚合：缓冲 + 吞掉原始消息 + 窗口到期合成一条事件（只回一次）。"""
+        """连发聚合：缓冲 + 吞掉原始消息 + 窗口到期合成一条事件（只回一次）。
+
+        另外在这里（收到消息的第一时间，早于管线、早于回复）就处理"用户来了"：
+        撤掉临近的对话唤醒、标记她进入忙碌 —— 否则要等回复送达才动手，
+        倒计时会继续走，到点就把一轮唤醒插进她正在打字/生图的轮次里。
+        """
+        with contextlib.suppress(Exception):
+            await self._note_user_activity(event)
         with contextlib.suppress(Exception):
             await self._agg_capture(event)
+
+    async def _note_user_activity(self, event: AstrMessageEvent) -> None:
+        """用户真的发了消息：撤临近唤醒 + 置忙碌标记。"""
+        if _is_wakeup_event(event):
+            return
+        message_obj = getattr(event, "message_obj", None)
+        if message_obj is None:
+            return
+        raw = getattr(message_obj, "raw_message", None)
+        if isinstance(raw, dict) and raw.get("aggregated"):
+            return
+        if str(getattr(message_obj, "message_id", "") or "").startswith("agg-"):
+            return
+        sender_id = ""
+        with contextlib.suppress(Exception):
+            sender_id = str(event.get_sender_id() or "")
+        with contextlib.suppress(Exception):
+            if sender_id and sender_id == str(event.get_self_id() or ""):
+                return
+        text = str(getattr(event, "message_str", "") or "").strip()
+        if text.startswith("/"):
+            return
+        umo = str(getattr(event, "unified_msg_origin", "") or "")
+        if not umo or not self.is_served(umo):
+            return
+        if not await self.ensure_initialized():
+            return
+        session = self.store.session(umo)
+        now = timeutil.now(self.scheduler.tz)
+        session["agent_busy_at"] = timeutil.iso(now)
+        self._cancel_upcoming_dialogue_wake(umo, session)
+        await self._save_state()
 
     @filter.on_astrbot_loaded()
     async def on_astrbot_loaded(self) -> None:
