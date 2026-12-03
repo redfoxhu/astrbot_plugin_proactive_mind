@@ -235,26 +235,34 @@ class SdGenerateTool(FunctionTool[AstrAgentContext]):
     ) -> ToolExecResult:
         if not prompt.strip():
             return "error: prompt 不能为空"
-        # 她自己形象的兜底：prompt 明显在画她、但缺身份锚点时，按模板补齐（不覆盖她自己写的动作/穿搭）
+        # 她自己形象：判定 + 补齐全部来自配置（mind.sd_self_*）
+        cfg_self = _self_cfg(self.plugin)
         template_fixed = ""
-        if looks_like_self(prompt):
-            missing = self_image_missing_core(prompt, negative_prompt)
+        is_self = bool(cfg_self["enabled"]) and looks_like_self(
+            prompt, cfg_self["markers"], cfg_self["anchors"]
+        )
+        if is_self:
+            missing = self_image_missing_core(
+                prompt, negative_prompt, cfg_self["positive"], cfg_self["negative"]
+            )
             if missing:
-                prompt = f"{SELF_CORE_TAGS}, {prompt.strip()}"
+                prompt = f"{cfg_self['positive']}, {prompt.strip()}"
                 negative_prompt = (
-                    f"{negative_prompt.strip()}, {SELF_NEGATIVE}"
+                    f"{negative_prompt.strip()}, {cfg_self['negative']}"
                     if negative_prompt.strip()
-                    else SELF_NEGATIVE
+                    else str(cfg_self["negative"])
                 )
                 template_fixed = "、".join(missing)
-                logger.info(f"[proactive_mind] sd_generate 按形象模板补齐：{template_fixed}")
+                logger.info(f"[proactive_mind] sd_generate 按形象配置补齐：{template_fixed}")
+        # 画她自己时，画幅/步数/CFG 没显式给就用配置里的
+        self_size = tuple(cfg_self["size"]) if isinstance(cfg_self["size"], (list, tuple)) else DEFAULT_SIZE
         payload = {
             "prompt": f"{prompt.strip()}, {DEFAULT_POSITIVE}",
             "negative_prompt": negative_prompt.strip() or DEFAULT_NEGATIVE,
-            "width": int(width or DEFAULT_SIZE[0]),
-            "height": int(height or DEFAULT_SIZE[1]),
-            "steps": int(steps or 24),
-            "cfg_scale": float(cfg or 6.0),
+            "width": int(width or (self_size[0] if is_self else DEFAULT_SIZE[0])),
+            "height": int(height or (self_size[1] if is_self else DEFAULT_SIZE[1])),
+            "steps": int(steps or (int(cfg_self["steps"]) if is_self else 24)),
+            "cfg_scale": float(cfg or (float(cfg_self["cfg"]) if is_self else 6.0)),
             "sampler_name": sampler or "Euler a",
             "seed": int(seed if seed is not None else -1),
             "batch_size": 1,
@@ -427,53 +435,94 @@ def recent_attempts(limit: int = 3) -> list[dict[str, Any]]:
         return []
 
 
-# 她自己形象（潜鲸鲸/鲸鱼娘）的身份锚点：模板里那几个不可省的标签
-SELF_MARKERS = (
-    "潜鲸鲸", "鲸鱼娘", "鲸娘", "我自己", "我的形象", "老婆的样子", "我本人",
-    "my persona", "herself",
+# 她自己形象相关全部可在插件配置里改（mind.sd_self_*）；下面是兜底默认值
+SELF_MARKERS_DEFAULT = (
+    "潜鲸鲸", "鲸鱼娘", "鲸娘", "我自己", "我的形象", "我本人", "老婆的样子",
 )
-SELF_LOOSE_TAGS = ("blue hair", "light blue hair", "whale", "fin ears", "hair ornament")
-SELF_CORE_TAGS = (
+SELF_ANCHOR_TAGS_DEFAULT = ("blue hair", "light blue hair", "whale", "fin ears", "hair ornament")
+SELF_CORE_TAGS_DEFAULT = (
     "1girl, solo, loli, petite, slim, cute round face, long blue hair, light blue hair, "
     "blue eyes, whale tail shaped hair ornaments, small fin ears, soft blush, "
     "half-closed eyes, looking at viewer, soft lighting, pastel colors, cinematic"
 )
-SELF_NEGATIVE = (
+SELF_NEGATIVE_DEFAULT = (
     "worst quality, low quality, bad anatomy, bad hands, fused fingers, extra fingers, "
     "tongue out, watermark, text, censorship, mosaic censoring, bar censor, "
     "tall, mature female, muscular, huge breasts, gigantic breasts, aged, black hair, red eyes"
 )
-TEMPLATE_HINT = "形象提示词_生图模板.md"
 
 
-def looks_like_self(prompt: str) -> bool:
+def _self_cfg(plugin: Any) -> dict[str, Any]:
+    """从插件配置读"她自己形象"的一套规则（读不到就用默认值）。"""
+    cfg: dict[str, Any] = {
+        "enabled": True,
+        "markers": list(SELF_MARKERS_DEFAULT),
+        "anchors": list(SELF_ANCHOR_TAGS_DEFAULT),
+        "positive": SELF_CORE_TAGS_DEFAULT,
+        "negative": SELF_NEGATIVE_DEFAULT,
+        "size": (832, 1216),
+        "steps": 30,
+        "cfg": 6.0,
+    }
+    getter = getattr(plugin, "settings", None)
+    if getter is None:
+        return cfg
+    for key, attr in (
+        ("enabled", "sd_self_hint_enabled"),
+        ("markers", "sd_self_markers"),
+        ("anchors", "sd_self_anchor_tags"),
+        ("positive", "sd_self_positive"),
+        ("negative", "sd_self_negative"),
+        ("size", "sd_self_size"),
+        ("steps", "sd_self_steps"),
+        ("cfg", "sd_self_cfg"),
+    ):
+        with contextlib.suppress(Exception):
+            value = getattr(plugin.settings, attr)
+            if value:
+                cfg[key] = value
+    return cfg
+
+
+def looks_like_self(prompt: str, markers: Any = None, anchors: Any = None) -> bool:
     """prompt 里是否在画"她自己"。
 
-    两路判据，命中任一即算：
-    * 出现她的名字/自称（潜鲸鲸、鲸鱼娘、我自己…）；
-    * 用了她的外观锚点（light blue hair / whale tail / fin ears…）多于一个。
+    * 命中名字/自称（潜鲸鲸、鲸鱼娘、我自己…）→ 是；
+    * 外观锚点命中 2 个及以上 → 是。（关键词都可在配置里改）
     """
     text = str(prompt or "").lower()
     if not text:
         return False
-    if any(marker.lower() in text for marker in SELF_MARKERS):
+    marker_list = list(markers) if markers else list(SELF_MARKERS_DEFAULT)
+    anchor_list = list(anchors) if anchors else list(SELF_ANCHOR_TAGS_DEFAULT)
+    if any(str(m).lower() in text for m in marker_list):
         return True
-    return sum(1 for tag in SELF_LOOSE_TAGS if tag in text) >= 2
+    return sum(1 for tag in anchor_list if str(tag).lower() in text) >= 2
 
 
-def self_image_missing_core(prompt: str, negative: str) -> list[str]:
-    """返回"她自己那张图"缺的东西（空列表表示模板已照抄）。"""
+def self_image_missing_core(
+    prompt: str, negative: str, positive: Any = None, negative_text: Any = None
+) -> list[str]:
+    """返回"她自己那张图"缺的东西（空列表表示模板已被满足）。"""
     text = str(prompt or "").lower()
+    core = str(positive or SELF_CORE_TAGS_DEFAULT).lower()
+    neg_required = str(negative_text or SELF_NEGATIVE_DEFAULT).lower()
     missing = []
-    if "light blue hair" not in text and "blue hair" not in text:
-        missing.append("发色/发饰（long blue hair, whale tail shaped hair ornaments）")
-    if "fin ears" not in text:
-        missing.append("小鳍耳（small fin ears）")
-    if "loli" not in text and "petite" not in text:
-        missing.append("体型（loli, petite, slim）")
+    for tag in core.split(","):
+        piece = tag.strip()
+        if not piece or len(piece) < 4:
+            continue
+        # 只校验关键身份锚点，不逐条比对形容词
+        if piece in {"1girl", "solo"}:
+            if piece not in text:
+                missing.append(piece)
+        elif piece in {"loli", "petite", "slim", "long blue hair", "light blue hair",
+                       "blue eyes", "small fin ears"} and piece not in text:
+            missing.append(piece)
     neg = str(negative or "").lower()
-    if "gigantic breasts" not in neg and "huge breasts" not in neg:
-        missing.append("负向（huge breasts, gigantic breasts, mature female…）")
+    for tag in ("huge breasts", "gigantic breasts", "mature female"):
+        if tag in neg_required and tag not in neg:
+            missing.append(f"负向缺 {tag}")
     return missing
 
 
@@ -486,14 +535,7 @@ def _generate_description(plugin: Any) -> str:
         "用本地 Stable Diffusion 画一张图，并直接把图片发给主人"
         "（同时存到插件数据目录 sd/）。这是唯一能发图给主人的生图工具。"
         f"prompt 用英文 danbooru 标签最准（例：{example}）。"
-        "\n\n【生图前必须先分两种情况：】\n"
-        "① 画的是**她自己**（潜鲸鲸/鲸鱼娘/我自己的样子、身体、自拍、给他看的图）："
-        f"**先读工作区里的 `{TEMPLATE_HINT}`**，把「固定正向核心」「固定负向」「参数」原样照抄，"
-        "只改【动作/姿态】和【穿搭/场景】两段；身份锚点（long blue hair, light blue hair, "
-        "whale tail shaped hair ornaments, small fin ears, loli, petite, slim）一个都不能少，"
-        "负向必须带 huge breasts, gigantic breasts, mature female。不许凭记忆随手写。\n"
-        "② 画的**不是她自己**（别人、别的角色、风景、物品、主题图）：不受模板限制，自由写 prompt。\n"
-        "搞不清是不是她自己时，按①处理（宁可照模板，也别把她的发色/体型画错）。"
+        "画她自己的形象时，外观、负向和画幅会自动按配置补齐，她只需要写动作和穿搭。"
     )
 
 

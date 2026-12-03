@@ -761,6 +761,82 @@ class Settings:
         return text or "1girl, solo, long hair, sitting on bed"
 
     @property
+    def sd_self_hint_enabled(self) -> bool:
+        """是否启用"她自己的形象"这套判定+补模板（关掉=工具完全不管 prompt）。"""
+        return as_bool(self.raw("mind", "sd_self_hint_enabled"), True)
+
+    def _split_list(self, key: str, default: str) -> list[str]:
+        raw = self.raw("mind", key)
+        text = str(raw).strip() if raw is not None else ""
+        text = text or default
+        parts = [p.strip() for p in text.replace("，", ",").replace("、", ",").split(",")]
+        return [p for p in parts if p]
+
+    @property
+    def sd_self_markers(self) -> list[str]:
+        """判定"在画她自己"的关键词（名字/自称）。"""
+        return self._split_list(
+            "sd_self_markers", "潜鲸鲸,鲸鱼娘,鲸娘,我自己,我的形象,我本人,老婆的样子"
+        )
+
+    @property
+    def sd_self_anchor_tags(self) -> list[str]:
+        """判定用的外观锚点（命中 2 个及以上也算在画她）。"""
+        return self._split_list(
+            "sd_self_anchor_tags", "blue hair,light blue hair,whale,fin ears,hair ornament"
+        )
+
+    @property
+    def sd_self_positive(self) -> str:
+        """她自己形象的固定正向核心（画她时自动补在最前面）。"""
+        raw = self.raw("mind", "sd_self_positive")
+        text = str(raw).strip() if raw is not None else ""
+        return text or (
+            "1girl, solo, loli, petite, slim, cute round face, long blue hair, light blue hair, "
+            "blue eyes, whale tail shaped hair ornaments, small fin ears, soft blush, "
+            "half-closed eyes, looking at viewer, soft lighting, pastel colors, cinematic"
+        )
+
+    @property
+    def sd_self_negative(self) -> str:
+        """她自己形象的固定负向。"""
+        raw = self.raw("mind", "sd_self_negative")
+        text = str(raw).strip() if raw is not None else ""
+        return text or (
+            "worst quality, low quality, bad anatomy, bad hands, fused fingers, extra fingers, "
+            "tongue out, watermark, text, censorship, mosaic censoring, bar censor, "
+            "tall, mature female, muscular, huge breasts, gigantic breasts, aged, black hair, red eyes"
+        )
+
+    @property
+    def sd_self_size(self) -> tuple[int, int]:
+        """她自己形象的默认画幅，写成 832x1216。"""
+        raw = self.raw("mind", "sd_self_size")
+        text = str(raw).strip().lower().replace("×", "x").replace("*", "x") if raw else ""
+        if "x" in text:
+            left, _, right = text.partition("x")
+            with_suppress = (left.strip(), right.strip())
+            try:
+                w, h = int(with_suppress[0]), int(with_suppress[1])
+                if 256 <= w <= 2048 and 256 <= h <= 3072:
+                    return (w, h)
+            except (TypeError, ValueError):
+                pass
+        return (832, 1216)
+
+    @property
+    def sd_self_steps(self) -> int:
+        return as_int(self.raw("mind", "sd_self_steps"), 30, 1, 150)
+
+    @property
+    def sd_self_cfg(self) -> float:
+        raw = self.raw("mind", "sd_self_cfg")
+        try:
+            return float(raw) if raw is not None and str(raw).strip() else 6.0
+        except (TypeError, ValueError):
+            return 6.0
+
+    @property
     def sd_self_check(self) -> bool:
         """她生成的图是否回读给多模态模型（关掉=她只拿到文件路径，不知道画成什么样）。"""
         return as_bool(self.raw("mind", "sd_self_check"), True)

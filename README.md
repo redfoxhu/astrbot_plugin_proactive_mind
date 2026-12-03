@@ -3,7 +3,7 @@
 让 AstrBot 的机器人**自己决定**要不要主动、什么时候再醒、醒了之后干什么、要不要说话。
 v0.5 起按 **对话 / 爱好 / 临时** 三类作业管理节奏，一轮决策只在**同一个上下文**里注入一次人格、一次流水。
 
-- 插件名：`astrbot_plugin_proactive_mind`　版本：`0.6.15`
+- 插件名：`astrbot_plugin_proactive_mind`　版本：`0.6.16`
 - 适配：AstrBot `>= 4.24.0, < 5`（4.29.4 实机验证）
 - 依赖：无第三方包
 
@@ -141,6 +141,12 @@ python -m compileall -q .
 ---
 
 ## 更新日志
+
+### 0.6.16
+
+- 删掉 `sd_generate` 描述里那段「两种情况」的详细说明，只留一句「会自动按配置补齐」。
+- 「她自己形象」的判定与模板全部改成可配置：`mind.sd_self_hint_enabled / sd_self_markers / sd_self_anchor_tags / sd_self_positive / sd_self_negative / sd_self_size / sd_self_steps / sd_self_cfg`。
+- 画她自己且她没显式给参数时，画幅/步数/CFG 取配置值（默认 832x1216 / 30 / 6.0）。
 
 ### 0.6.15
 

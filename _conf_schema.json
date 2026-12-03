@@ -574,6 +574,59 @@
         "hint": "这段示例写在 sd_generate 的工具说明里，她照着它决定怎么写 prompt。改成你希望的写法（例如更具体的 danbooru 标签串）会直接影响她出图的风格。留空则用内置默认。",
         "type": "text",
         "default": "1girl, solo, long hair, sitting on bed"
+      },
+      "sd_self_hint_enabled": {
+        "description": "按「她自己的形象」补模板",
+        "hint": "开启=prompt 看起来在画她自己（命中下面的关键词或外观锚点）时，自动补核心正向/负向/画幅；关闭=工具完全不管 prompt，原样送 SD。",
+        "type": "bool",
+        "default": true
+      },
+      "sd_self_markers": {
+        "description": "判定关键词（名字/自称）",
+        "hint": "逗号分隔。prompt 里出现任意一个就认定在画她自己。例：潜鲸鲸,鲸鱼娘,我自己",
+        "type": "text",
+        "default": "潜鲸鲸,鲸鱼娘,鲸娘,我自己,我的形象,我本人,老婆的样子"
+      },
+      "sd_self_anchor_tags": {
+        "description": "判定用外观锚点",
+        "hint": "逗号分隔。命中 2 个及以上也算在画她自己（防止她只写外观不写名字）。",
+        "type": "text",
+        "default": "blue hair,light blue hair,whale,fin ears,hair ornament"
+      },
+      "sd_self_positive": {
+        "description": "她的固定正向核心",
+        "hint": "画她时自动拼在 prompt 最前面。改外观就改这里（也可以同步改工作区的形象提示词模板）。",
+        "type": "text",
+        "default": "1girl, solo, loli, petite, slim, cute round face, long blue hair, light blue hair, blue eyes, whale tail shaped hair ornaments, small fin ears, soft blush, half-closed eyes, looking at viewer, soft lighting, pastel colors, cinematic"
+      },
+      "sd_self_negative": {
+        "description": "她的固定负向",
+        "hint": "画她时自动追加到负向里（她自己也写了负向就接在后面）。",
+        "type": "text",
+        "default": "worst quality, low quality, bad anatomy, bad hands, fused fingers, extra fingers, tongue out, watermark, text, censorship, mosaic censoring, bar censor, tall, mature female, muscular, huge breasts, gigantic breasts, aged, black hair, red eyes"
+      },
+      "sd_self_size": {
+        "description": "她的默认画幅",
+        "hint": "写成 832x1216；画她自己且她没显式给尺寸时用这个。",
+        "type": "string",
+        "default": "832x1216"
+      },
+      "sd_self_steps": {
+        "description": "她的默认步数",
+        "hint": "画她自己且她没显式给步数时用这个。（允许范围：1–150）",
+        "type": "int",
+        "default": 30,
+        "slider": {
+          "min": 1,
+          "max": 150,
+          "step": 1
+        }
+      },
+      "sd_self_cfg": {
+        "description": "她的默认 CFG",
+        "hint": "画她自己且她没显式给 CFG 时用这个。",
+        "type": "float",
+        "default": 6.0
       }
     }
   },

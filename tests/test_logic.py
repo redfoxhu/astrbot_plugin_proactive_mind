@@ -1021,13 +1021,18 @@ class SelfImageTemplateTests(unittest.TestCase):
         from core import sd_tools as S
 
         missing = S.self_image_missing_core("潜鲸鲸在床上", "")
-        self.assertTrue(any("发色" in m or "blue" in m for m in missing))
+        self.assertTrue(any("blue hair" in m or "fin ears" in m for m in missing))
         self.assertTrue(any("负向" in m for m in missing))
         good = (
-            "1girl, loli, petite, long blue hair, light blue hair, blue eyes, "
+            "1girl, solo, loli, petite, slim, long blue hair, light blue hair, blue eyes, "
             "whale tail shaped hair ornaments, small fin ears, lying on bed"
         )
-        self.assertEqual(S.self_image_missing_core(good, "worst quality, huge breasts"), [])
+        self.assertEqual(
+            S.self_image_missing_core(
+                good, "worst quality, huge breasts, gigantic breasts, mature female"
+            ),
+            [],
+        )
 
     def test_description_mentions_template(self) -> None:
         from core import sd_tools as S
@@ -1039,9 +1044,50 @@ class SelfImageTemplateTests(unittest.TestCase):
             settings = _Settings()
 
         desc = S._generate_description(_Plugin())
-        self.assertIn("形象提示词_生图模板.md", desc)
-        self.assertIn("画的是**她自己**", desc)
-        self.assertIn("不是她自己", desc)
+        # 描述不再抄模板细节，只留一句"会自动补齐"
+        self.assertIn("自动按配置补齐", desc)
+        self.assertNotIn("形象提示词_生图模板.md", desc)
+
+    def test_rules_come_from_settings(self) -> None:
+        """判定关键词/核心正向/负向/画幅/步数/CFG 都能由用户在配置里改。"""
+        from core import sd_tools as S
+
+        class _S:
+            sd_self_hint_enabled = True
+            sd_self_markers = ["鲸鱼"]
+            sd_self_anchor_tags = ["pink hair", "fox tail"]
+            sd_self_positive = "1girl, solo, pink hair, fox tail"
+            sd_self_negative = "ugly, huge breasts"
+            sd_self_size = (768, 1344)
+            sd_self_steps = 40
+            sd_self_cfg = 7.5
+
+        class _P:
+            settings = _S()
+
+        cfg = S._self_cfg(_P())
+        self.assertEqual(cfg["markers"], ["鲸鱼"])
+        self.assertEqual(cfg["size"], (768, 1344))
+        self.assertEqual(cfg["steps"], 40)
+        self.assertTrue(S.looks_like_self("鲸鱼趴着", cfg["markers"], cfg["anchors"]))
+        self.assertTrue(S.looks_like_self("1girl, pink hair, fox tail", cfg["markers"], cfg["anchors"]))
+        self.assertFalse(S.looks_like_self("a blue whale in the sea", cfg["markers"], cfg["anchors"]))
+
+    def test_settings_properties(self) -> None:
+        s = make_settings()
+        self.assertTrue(s.sd_self_hint_enabled)
+        self.assertIn("潜鲸鲸", s.sd_self_markers)
+        self.assertEqual(s.sd_self_size, (832, 1216))
+        self.assertEqual(s.sd_self_steps, 30)
+        self.assertAlmostEqual(s.sd_self_cfg, 6.0)
+        custom = make_settings(**{
+            "mind.sd_self_size": "768x1344",
+            "mind.sd_self_markers": "鲸鱼，小鲸",
+            "mind.sd_self_steps": 40,
+        })
+        self.assertEqual(custom.sd_self_size, (768, 1344))
+        self.assertEqual(custom.sd_self_markers, ["鲸鱼", "小鲸"])
+        self.assertEqual(custom.sd_self_steps, 40)
 
 
 class KeepExistingScheduleTests(unittest.TestCase):
