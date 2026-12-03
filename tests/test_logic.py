@@ -985,6 +985,39 @@ class ScheduleToolTests(unittest.TestCase):
         self.assertIn("_note_user_activity", entry)
         self.assertIn("_is_wakeup_event", src)
 
+class MergeTagsTests(unittest.TestCase):
+    """补模板时按标签去重，不整块拼接（2026-12-04 主人指出会重复）。"""
+
+    def test_merge_adds_only_missing(self) -> None:
+        from core import sd_tools as S
+
+        out, added = S.merge_tags("lying on bed", "1girl, solo, loli, lying on bed")
+        self.assertEqual(out, "lying on bed, 1girl, solo, loli")
+        self.assertEqual(added, ["1girl", "solo", "loli"])
+
+    def test_merge_no_duplicate_when_all_present(self) -> None:
+        from core import sd_tools as S
+
+        base = "1girl, solo, loli, petite, long blue hair, light blue hair, blue eyes"
+        out, added = S.merge_tags(base, "1girl, solo, loli, petite, long blue hair, light blue hair, blue eyes")
+        self.assertEqual(out, base)
+        self.assertEqual(added, [])
+
+    def test_merge_is_case_insensitive(self) -> None:
+        from core import sd_tools as S
+
+        out, added = S.merge_tags("LOLI, Blue Hair", "loli, blue hair, petite")
+        self.assertEqual(added, ["petite"])
+        self.assertIn("petite", out)
+
+    def test_negative_merge(self) -> None:
+        from core import sd_tools as S
+
+        out, added = S.merge_tags("worst quality, low quality", "worst quality, huge breasts, mature female")
+        self.assertEqual(added, ["huge breasts", "mature female"])
+        self.assertEqual(out.count("worst quality"), 1)
+
+
 class CancelOnUserMessageTests(unittest.TestCase):
     """用户说话时撤掉临近的对话唤醒，别插进她正在跑的轮次（2026-12-03 22:41 那次）。"""
 

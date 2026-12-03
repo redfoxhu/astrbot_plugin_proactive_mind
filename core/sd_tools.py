@@ -242,18 +242,17 @@ class SdGenerateTool(FunctionTool[AstrAgentContext]):
             prompt, cfg_self["markers"], cfg_self["anchors"]
         )
         if is_self:
-            missing = self_image_missing_core(
-                prompt, negative_prompt, cfg_self["positive"], cfg_self["negative"]
+            # 按标签去重合并：她已写过的标签不重复加，只补缺的
+            prompt, added_pos = merge_tags(prompt.strip(), str(cfg_self["positive"]))
+            negative_prompt, added_neg = merge_tags(
+                negative_prompt.strip(), str(cfg_self["negative"])
             )
-            if missing:
-                prompt = f"{cfg_self['positive']}, {prompt.strip()}"
-                negative_prompt = (
-                    f"{negative_prompt.strip()}, {cfg_self['negative']}"
-                    if negative_prompt.strip()
-                    else str(cfg_self["negative"])
+            if added_pos or added_neg:
+                template_fixed = "、".join(added_pos + [f"负向 {n}" for n in added_neg])
+                logger.info(
+                    f"[proactive_mind] sd_generate 按形象配置补齐"
+                    f"（正向 +{len(added_pos)} / 负向 +{len(added_neg)}）：{template_fixed[:160]}"
                 )
-                template_fixed = "、".join(missing)
-                logger.info(f"[proactive_mind] sd_generate 按形象配置补齐：{template_fixed}")
         # 画她自己时，画幅/步数/CFG 没显式给就用配置里的
         self_size = tuple(cfg_self["size"]) if isinstance(cfg_self["size"], (list, tuple)) else DEFAULT_SIZE
         payload = {
@@ -482,6 +481,29 @@ def _self_cfg(plugin: Any) -> dict[str, Any]:
             if value:
                 cfg[key] = value
     return cfg
+
+
+def merge_tags(base: str, extra: str) -> tuple[str, list[str]]:
+    """把 extra 里的标签按"去重"合并进 base。
+
+    Returns:
+        ``(合并后的文本, 真正新增的标签列表)``；已存在的标签不重复添加。
+    """
+    text = str(base or "").strip().rstrip(",")
+    have = {piece.strip().lower() for piece in text.split(",") if piece.strip()}
+    added: list[str] = []
+    for piece in str(extra or "").split(","):
+        tag = piece.strip()
+        if not tag:
+            continue
+        key = tag.lower()
+        if key in have:
+            continue
+        have.add(key)
+        added.append(tag)
+    if not added:
+        return text, []
+    return f"{text}, {', '.join(added)}" if text else ", ".join(added), added
 
 
 def looks_like_self(prompt: str, markers: Any = None, anchors: Any = None) -> bool:
