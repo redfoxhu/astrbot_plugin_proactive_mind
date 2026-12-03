@@ -17,6 +17,7 @@ from . import flow as flow_mod
 from . import jobs as jobs_mod
 from . import links
 from . import llm, timeutil, toolbox
+from .settings import DEFAULT_SD_TOOL_DESCRIPTION  # noqa: F401
 from .settings import DEFAULTS
 
 from astrbot.api import logger as _logger
@@ -648,7 +649,7 @@ class PageApi:
                 "provisional_enabled": settings.provisional_enabled,
                 "synthetic_admin": settings.synthetic_admin,
                 "wake_prompt": settings.wake_prompt,
-                "sd_prompt_example": settings.sd_prompt_example,
+                "sd_tool_description": settings.sd_tool_description,
                 "output_hint": settings.output_hint,
                 "wake_hint": settings.wake_hint,
                 "hobby_hint": settings.hobby_hint,
@@ -666,10 +667,9 @@ class PageApi:
                 "cleanup_pattern": settings.outbound_cleanup_pattern,
             },
             "hint_defaults": {
-                "sd_prompt_example": str(
-                    (settings_defaults.get("mind") or {}).get(
-                        "sd_prompt_example", "1girl, solo, long hair, sitting on bed"
-                    )
+                "sd_tool_description": str(
+                    (settings_defaults.get("mind") or {}).get("sd_tool_description", "")
+                    or DEFAULT_SD_TOOL_DESCRIPTION
                 ),
                 "wake_prompt": str(
                     (settings_defaults.get("mind") or {}).get(

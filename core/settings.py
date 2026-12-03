@@ -18,6 +18,13 @@ FALSE_WORDS = {"0", "false", "no", "off", "n", "f", "否", "关", "禁用"}
 # 这两项牵涉插件自身的调度与发送路径，任何配置下都屏蔽
 BUILTIN_TOOL_BLACKLIST = ("future_task", "send_message_to_user")
 
+DEFAULT_SD_TOOL_DESCRIPTION = (
+    "用本地 Stable Diffusion 画一张图，并直接把图片发给主人"
+    "（同时存到插件数据目录 sd/）。这是唯一能发图给主人的生图工具。\n"
+    "prompt 用英文 danbooru 标签最准（例：1girl, solo, sitting on bed）。\n"
+    "画她自己的形象时，外观、负向和画幅会自动补齐，她只需要写动作和穿搭。"
+)
+
 DEFAULTS: dict[str, dict[str, Any]] = {
     "basic": {
         "enabled": True,
@@ -754,11 +761,11 @@ class Settings:
         return as_bool(self.raw("mind", "bili_auth_alert"), True)
 
     @property
-    def sd_prompt_example(self) -> str:
-        """sd_generate 工具描述里的提示词示例（空则用内置默认）。"""
-        raw = self.raw("mind", "sd_prompt_example")
+    def sd_tool_description(self) -> str:
+        """sd_generate 的完整工具描述（用户自己改；空则用内置默认）。"""
+        raw = self.raw("mind", "sd_tool_description")
         text = str(raw).strip() if raw is not None else ""
-        return text or "1girl, solo, long hair, sitting on bed"
+        return text or DEFAULT_SD_TOOL_DESCRIPTION
 
     @property
     def sd_self_hint_enabled(self) -> bool:

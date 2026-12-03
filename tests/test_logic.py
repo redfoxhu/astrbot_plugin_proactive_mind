@@ -1078,7 +1078,7 @@ class SelfImageTemplateTests(unittest.TestCase):
 
         desc = S._generate_description(_Plugin())
         # 描述不再抄模板细节，只留一句"会自动补齐"
-        self.assertIn("自动按配置补齐", desc)
+        self.assertIn("自动补齐", desc)
         self.assertNotIn("形象提示词_生图模板.md", desc)
 
     def test_rules_come_from_settings(self) -> None:
@@ -1204,7 +1204,7 @@ class PanelLayoutTests(unittest.TestCase):
         html = (PLUGIN_ROOT / "pages" / "mind" / "index.html").read_text(encoding="utf-8")
         idx = [
             html.index('id="cfg-%s"' % name)
-            for name in ("wake-prompt", "wake-hint", "hobby-hint", "output-hint", "sd-prompt-example")
+            for name in ("wake-prompt", "wake-hint", "hobby-hint", "output-hint", "sd-tool-desc")
         ]
         self.assertEqual(idx, sorted(idx))
 
@@ -1216,30 +1216,36 @@ class PanelLayoutTests(unittest.TestCase):
 
 
 class SdPromptExampleTests(unittest.TestCase):
-    """sd_generate 工具描述里的示例可配置（mind.sd_prompt_example）。"""
+    """sd_generate 的整段工具说明可配置（原 sd_prompt_example 已并入 mind.sd_tool_description）。"""
 
-    def test_default_example(self) -> None:
-        self.assertEqual(
-            make_settings().sd_prompt_example, "1girl, solo, long hair, sitting on bed"
-        )
+    def test_default_description(self) -> None:
+        from core.settings import DEFAULT_SD_TOOL_DESCRIPTION
+
+        self.assertEqual(make_settings().sd_tool_description, DEFAULT_SD_TOOL_DESCRIPTION)
+        self.assertIn("danbooru", DEFAULT_SD_TOOL_DESCRIPTION)
 
     def test_custom_and_fallback(self) -> None:
-        s = make_settings(**{"mind.sd_prompt_example": "  1girl, solo, nude  "})
-        self.assertEqual(s.sd_prompt_example, "1girl, solo, nude")
-        self.assertEqual(
-            make_settings(**{"mind.sd_prompt_example": "   "}).sd_prompt_example,
-            "1girl, solo, long hair, sitting on bed",
+        s = make_settings(
+            **{"mind.sd_tool_description": "  只写动作和穿搭就够了，外观会自动补  "}
         )
+        self.assertEqual(s.sd_tool_description, "只写动作和穿搭就够了，外观会自动补")
+        self.assertTrue(make_settings(**{"mind.sd_tool_description": "   "}).sd_tool_description)
+
+    def test_old_key_is_gone(self) -> None:
+        """sd_prompt_example 已删除：配置里不再有这个键，Settings 也没有这个属性。"""
+        s = make_settings()
+        self.assertFalse(hasattr(s, "sd_prompt_example"))
+        self.assertNotIn("sd_prompt_example", (PLUGIN_ROOT / "_conf_schema.json").read_text(encoding="utf-8"))
 
     def test_description_built_from_setting(self) -> None:
         src = (PLUGIN_ROOT / "core" / "sd_tools.py").read_text(encoding="utf-8")
         self.assertIn("def _generate_description(plugin: Any) -> str:", src)
-        self.assertIn("plugin.settings.sd_prompt_example", src)
+        self.assertIn("plugin.settings.sd_tool_description", src)
         self.assertIn("SdGenerateTool(plugin=plugin, description=_generate_description(plugin))", src)
 
     def test_panel_has_field(self) -> None:
         html = (PLUGIN_ROOT / "pages" / "mind" / "index.html").read_text(encoding="utf-8")
-        self.assertIn('id="cfg-sd-prompt-example"', html)
+        self.assertIn('id="cfg-sd-tool-desc"', html)
 
 
 class WakeHintScopeTests(unittest.TestCase):

@@ -569,12 +569,6 @@
         "type": "text",
         "default": "[系统唤醒] 主动心智·{label}到点"
       },
-      "sd_prompt_example": {
-        "description": "生图工具描述里的提示词示例",
-        "hint": "这段示例写在 sd_generate 的工具说明里，她照着它决定怎么写 prompt。改成你希望的写法（例如更具体的 danbooru 标签串）会直接影响她出图的风格。留空则用内置默认。",
-        "type": "text",
-        "default": "1girl, solo, long hair, sitting on bed"
-      },
       "sd_self_hint_enabled": {
         "description": "按「她自己的形象」补模板",
         "hint": "开启=prompt 看起来在画她自己（命中下面的关键词或外观锚点）时，自动补核心正向/负向/画幅；关闭=工具完全不管 prompt，原样送 SD。",
@@ -627,6 +621,12 @@
         "hint": "画她自己且她没显式给 CFG 时用这个。",
         "type": "float",
         "default": 6.0
+      },
+      "sd_tool_description": {
+        "description": "sd_generate 的工具说明（整段可改）",
+        "hint": "这段文字会原样作为生图工具的说明交给模型，决定她怎么写 prompt、什么时候算画她自己。留空用内置默认。",
+        "type": "text",
+        "default": ""
       }
     }
   },

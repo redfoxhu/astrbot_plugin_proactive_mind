@@ -3,7 +3,7 @@
 让 AstrBot 的机器人**自己决定**要不要主动、什么时候再醒、醒了之后干什么、要不要说话。
 v0.5 起按 **对话 / 爱好 / 临时** 三类作业管理节奏，一轮决策只在**同一个上下文**里注入一次人格、一次流水。
 
-- 插件名：`astrbot_plugin_proactive_mind`　版本：`0.6.17`
+- 插件名：`astrbot_plugin_proactive_mind`　版本：`0.6.18`
 - 适配：AstrBot `>= 4.24.0, < 5`（4.29.4 实机验证）
 - 依赖：无第三方包
 
@@ -141,6 +141,10 @@ python -m compileall -q .
 ---
 
 ## 更新日志
+
+### 0.6.18
+
+- 删除 `mind.sd_prompt_example`；新增 `mind.sd_tool_description`：`sd_generate` 的**整段工具说明**由用户在面板第 ⑤ 格直接改（留空用内置默认）。
 
 ### 0.6.17
 
