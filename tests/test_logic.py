@@ -977,6 +977,21 @@ class ScheduleToolTests(unittest.TestCase):
         self.assertIn("intent=intent or summary or None", src)
 
 
+class KeepExistingScheduleTests(unittest.TestCase):
+    """无标记时不许用随机兜底覆盖已有的未来排期（2026-12-03 22:45 被顶掉那次）。"""
+
+    def test_keep_existing_branch_exists(self) -> None:
+        src = (PLUGIN_ROOT / "core" / "decide.py").read_text(encoding="utf-8")
+        self.assertIn('trace["next_from"] = "keep_existing"', src)
+        self.assertIn("无标记，保留已有未来排期", src)
+        # 保留时不再调用 _schedule_dialogue
+        self.assertIn("if raw_next is not None and (reply or kind == jobs_mod.KIND_DIALOGUE):", src)
+
+    def test_threshold_is_ten_minutes(self) -> None:
+        src = (PLUGIN_ROOT / "core" / "decide.py").read_text(encoding="utf-8")
+        self.assertIn("(existing - now).total_seconds() > 600", src)
+
+
 class LateMarkerTests(unittest.TestCase):
     """同一次投递的续段带标记 / 结果链为空时的兜底解析。"""
 

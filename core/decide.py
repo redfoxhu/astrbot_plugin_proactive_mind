@@ -1107,15 +1107,27 @@ class DecisionEngine:
             trace["next_from"] = "tool"
             raw_next = tool_next
         else:
-            raw_next = self._fallback_time(now, trace)
+            # 没标记也没工具：默认随机兜底 —— 但如果已经有一个【还在未来】的排期，
+            # 就不许用随机值把它推后/覆盖（2026-12-03 21:48 就是这样把 22:45 顶成明早 06:50 的）。
+            existing = timeutil.from_iso(jobs["dialogue"].get("next_at"))
+            if existing is not None and (existing - now).total_seconds() > 600:
+                trace["next_from"] = "keep_existing"
+                trace["kept_next_at"] = timeutil.iso(existing)
+                self.log.info(
+                    f"[proactive_mind] 无标记，保留已有未来排期 {timeutil.iso(existing)}"
+                    f"（不用随机值覆盖）"
+                )
+                raw_next = None
+            else:
+                raw_next = self._fallback_time(now, trace)
 
         if kind == jobs_mod.KIND_TEMP and temp_id:
             jobs["temp"] = [item for item in jobs["temp"] if item.get("id") != temp_id]
             self.scheduler.cancel(umo, kind=jobs_mod.KIND_TEMP, temp_id=temp_id)
             trace["reason_short"] = "临时提醒已执行（由主 Agent）"
 
-        # 只要她说了话，对话 job 就必须更新
-        if reply or kind == jobs_mod.KIND_DIALOGUE:
+        # 只要她说了话，对话 job 就必须更新；raw_next=None 表示"保留原排期不动"
+        if raw_next is not None and (reply or kind == jobs_mod.KIND_DIALOGUE):
             self._schedule_dialogue(umo, raw_next, trace, now=now, bypass_limit=bypass_limit)
         # 话题：这一轮给了新话题就换新，否则用完即清（一次性）
         if marker_topic:
