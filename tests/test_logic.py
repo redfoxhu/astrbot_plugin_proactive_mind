@@ -1248,6 +1248,27 @@ class SdPromptExampleTests(unittest.TestCase):
         self.assertIn('id="cfg-sd-tool-desc"', html)
 
 
+class PanelScriptIdTests(unittest.TestCase):
+    """app.js 里 getElementById 的 id 必须都存在于 index.html。
+
+    2026-12-04 面板整页空白就是 `saveSdExample` / `cfg-sd-prompt-example` 改名后漏改导致的
+    ReferenceError；这条测试专门拦这类"改名改一半"。
+    """
+
+    def test_all_ids_exist(self) -> None:
+        import re
+
+        js = (PLUGIN_ROOT / "pages" / "mind" / "app.js").read_text(encoding="utf-8")
+        html = (PLUGIN_ROOT / "pages" / "mind" / "index.html").read_text(encoding="utf-8")
+        ids = sorted(set(re.findall(r'getElementById\("([^"]+)"\)', js)))
+        missing = [name for name in ids if f'id="{name}"' not in html]
+        self.assertEqual(missing, [], f"app.js 引用了不存在的元素：{missing}")
+
+    def test_no_stale_variable_aliases(self) -> None:
+        js = (PLUGIN_ROOT / "pages" / "mind" / "app.js").read_text(encoding="utf-8")
+        self.assertNotIn("SdExample", js)
+
+
 class WakeHintScopeTests(unittest.TestCase):
     """wake_hint 只在对话轮注入；爱好轮/临时轮不注入。"""
 

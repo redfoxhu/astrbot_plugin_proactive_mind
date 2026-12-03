@@ -918,8 +918,8 @@
 
     var saveSdDesc = document.getElementById("btn-save-sd-tool-desc");
     var resetSdDesc = document.getElementById("btn-reset-sd-tool-desc");
-    if (saveSdExample) {
-      saveSdExample.addEventListener("click", function () {
+    if (saveSdDesc) {
+      saveSdDesc.addEventListener("click", function () {
         apiPost("config/patch", {
           patch: {
             "mind.sd_tool_description": document.getElementById("cfg-sd-tool-desc").value,
@@ -934,10 +934,10 @@
           });
       });
     }
-    if (resetSdExample) {
-      resetSdExample.addEventListener("click", function () {
+    if (resetSdDesc) {
+      resetSdDesc.addEventListener("click", function () {
         var value = (view.hintDefaults || {}).sd_tool_description || "";
-        document.getElementById("cfg-sd-prompt-example").value = value;
+        document.getElementById("cfg-sd-tool-desc").value = value;
         apiPost("config/patch", { patch: { "mind.sd_tool_description": value } })
           .then(function () {
             toast("已恢复默认工具说明");
