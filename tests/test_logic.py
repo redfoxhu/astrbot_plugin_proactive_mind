@@ -1033,9 +1033,8 @@ class CancelOnUserMessageTests(unittest.TestCase):
     def test_code_paths(self) -> None:
         src = (PLUGIN_ROOT / "main.py").read_text(encoding="utf-8")
         self.assertIn("_cancel_upcoming_dialogue_wake", src)
-        self.assertIn("用户来了，把", src)
-        self.assertIn("顺延", src)
-        self.assertNotIn('jobs["dialogue"]["next_at"] = None\n        session["next_wake_at"] = None', src)
+        self.assertIn("收到用户消息，清掉", src)
+        self.assertIn('jobs["dialogue"]["next_at"] = None', src)
         self.assertIn('session["agent_busy_at"]', src)
         self.assertIn("她上一轮还在跑", src)
 
@@ -1268,6 +1267,24 @@ class SdPromptExampleTests(unittest.TestCase):
         ):
             self.assertIn(key, mind, f"{key} 不在 DEFAULTS[mind] 里，面板保存会被静默丢弃")
         self.assertNotIn("sd_prompt_example", mind)
+
+class NoticeEventGuardTests(unittest.TestCase):
+    """QQ 通知事件（戳一戳/群通知）不能当成"用户来了"（2026-12-04 12:38 那次被误触发）。"""
+
+    def test_post_type_guard(self) -> None:
+        src = (PLUGIN_ROOT / "main.py").read_text(encoding="utf-8")
+        self.assertIn('post_type = str(raw.get("post_type") or "").strip()', src)
+        self.assertIn('if post_type and post_type != "message":', src)
+
+    def test_empty_event_skipped(self) -> None:
+        src = (PLUGIN_ROOT / "main.py").read_text(encoding="utf-8")
+        self.assertIn("空事件（通知/心跳）不算用户说话", src)
+
+    def test_no_postpone_left(self) -> None:
+        src = (PLUGIN_ROOT / "main.py").read_text(encoding="utf-8")
+        self.assertNotIn("cancel_reschedule_minutes", src)
+        self.assertNotIn("顺延到", src)
+
 
 class PanelPatchWhitelistTests(unittest.TestCase):
     """面板上能编辑的每个键都必须在 CONFIG_PATCH_WHITELIST 里，否则保存报"没有可修改的配置项"。"""

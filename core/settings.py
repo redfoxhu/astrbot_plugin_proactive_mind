@@ -61,7 +61,6 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         # 用户说话时是否取消临近的那次对话唤醒
         "cancel_on_user_message": True,
         "cancel_window_minutes": 15,
-        "cancel_reschedule_minutes": 10,
         "timezone": "",
     },
     "hobby": {
@@ -492,11 +491,6 @@ class Settings:
     def cancel_on_user_message(self) -> bool:
         """用户说话时，取消临近的那次对话唤醒（人已经在聊了，不必再被叫醒一次）。"""
         return as_bool(self.raw("wake", "cancel_on_user_message"), True)
-
-    @property
-    def cancel_reschedule_minutes(self) -> int:
-        """临近唤醒被撤掉后，顺延到多少分钟之后再唤醒（不是清空）。"""
-        return as_int(self.raw("wake", "cancel_reschedule_minutes"), 10, 1, 120)
 
     @property
     def cancel_window_minutes(self) -> int:

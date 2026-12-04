@@ -46,7 +46,7 @@ from .core.tools import (
 )
 
 PLUGIN_NAME = "astrbot_plugin_proactive_mind"
-PLUGIN_VERSION = "0.6.20"
+PLUGIN_VERSION = "0.6.21"
 
 _BV_RE = links.BV_RE
 
@@ -450,8 +450,13 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
         if message_obj is None:
             return
         raw = getattr(message_obj, "raw_message", None)
-        if isinstance(raw, dict) and raw.get("aggregated"):
-            return
+        if isinstance(raw, dict):
+            if raw.get("aggregated"):
+                return
+            # 只认真正的消息：notice（戳一戳/群通知/离线文件）、request、meta_event 都不算用户说话
+            post_type = str(raw.get("post_type") or "").strip()
+            if post_type and post_type != "message":
+                return
         if str(getattr(message_obj, "message_id", "") or "").startswith("agg-"):
             return
         sender_id = ""
@@ -463,6 +468,9 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
         text = str(getattr(event, "message_str", "") or "").strip()
         if text.startswith("/"):
             return
+        has_image = bool(getattr(message_obj, "message", None))
+        if not text and not has_image:
+            return  # 空事件（通知/心跳）不算用户说话
         umo = str(getattr(event, "unified_msg_origin", "") or "")
         if not umo or not self.is_served(umo):
             return
@@ -1043,19 +1051,13 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
         delta = (when - now).total_seconds()
         if not (0 <= delta <= window):
             return
-        # 不是清空，而是顺延：清空会留下"无排期"的空档（面板倒计时消失、她这轮若失败就再也不会醒）
-        push_minutes = int(self.settings.cancel_reschedule_minutes)
-        target = now + timedelta(minutes=push_minutes)
-        if target <= when:
-            return  # 原时间本来就更晚，不用动
-        jobs["dialogue"]["next_at"] = timeutil.iso(target)
-        session["next_wake_at"] = timeutil.iso(target)
+        jobs["dialogue"]["next_at"] = None
+        session["next_wake_at"] = None
         session["wake_cancelled_at"] = timeutil.iso(now)
-        self.scheduler.set_wake(umo, target, kind=jobs_mod.KIND_DIALOGUE)
+        self.scheduler.cancel(umo, kind=jobs_mod.KIND_DIALOGUE)
         self.log.info(
-            f"[proactive_mind] 用户来了，把 {int(delta)} 秒后的对话唤醒顺延到 "
-            f"{timeutil.iso(target)}（原 {timeutil.iso(when)}，窗口 {window // 60} 分钟，"
-            f"顺延 {push_minutes} 分钟）"
+            f"[proactive_mind] 收到用户消息，清掉 {int(delta)} 秒后的对话唤醒"
+            f"（{timeutil.iso(when)}，窗口 {window // 60} 分钟）；她这轮回复后会重排"
         )
 
     def _schedule_user_trigger(
