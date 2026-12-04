@@ -46,7 +46,7 @@ from .core.tools import (
 )
 
 PLUGIN_NAME = "astrbot_plugin_proactive_mind"
-PLUGIN_VERSION = "0.6.19"
+PLUGIN_VERSION = "0.6.20"
 
 _BV_RE = links.BV_RE
 
@@ -1043,13 +1043,19 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
         delta = (when - now).total_seconds()
         if not (0 <= delta <= window):
             return
-        jobs["dialogue"]["next_at"] = None
-        session["next_wake_at"] = None
+        # 不是清空，而是顺延：清空会留下"无排期"的空档（面板倒计时消失、她这轮若失败就再也不会醒）
+        push_minutes = int(self.settings.cancel_reschedule_minutes)
+        target = now + timedelta(minutes=push_minutes)
+        if target <= when:
+            return  # 原时间本来就更晚，不用动
+        jobs["dialogue"]["next_at"] = timeutil.iso(target)
+        session["next_wake_at"] = timeutil.iso(target)
         session["wake_cancelled_at"] = timeutil.iso(now)
-        self.scheduler.cancel(umo, kind=jobs_mod.KIND_DIALOGUE)
+        self.scheduler.set_wake(umo, target, kind=jobs_mod.KIND_DIALOGUE)
         self.log.info(
-            f"[proactive_mind] 用户来了，取消 {int(delta)} 秒后的对话唤醒"
-            f"（{timeutil.iso(when)}，窗口 {window // 60} 分钟）"
+            f"[proactive_mind] 用户来了，把 {int(delta)} 秒后的对话唤醒顺延到 "
+            f"{timeutil.iso(target)}（原 {timeutil.iso(when)}，窗口 {window // 60} 分钟，"
+            f"顺延 {push_minutes} 分钟）"
         )
 
     def _schedule_user_trigger(

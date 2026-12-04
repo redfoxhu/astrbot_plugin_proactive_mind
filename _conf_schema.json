@@ -223,6 +223,17 @@
           "max": 120,
           "step": 1
         }
+      },
+      "cancel_reschedule_minutes": {
+        "description": "顺延到多少分钟后再唤醒",
+        "hint": "临近到点的对话唤醒被撤销时，不是清空而是顺延到这么多分钟之后（她这轮若失败也不会断链）。（允许范围：1–120）",
+        "type": "int",
+        "default": 10,
+        "slider": {
+          "min": 1,
+          "max": 120,
+          "step": 1
+        }
       }
     }
   },

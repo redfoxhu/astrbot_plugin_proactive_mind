@@ -1033,7 +1033,9 @@ class CancelOnUserMessageTests(unittest.TestCase):
     def test_code_paths(self) -> None:
         src = (PLUGIN_ROOT / "main.py").read_text(encoding="utf-8")
         self.assertIn("_cancel_upcoming_dialogue_wake", src)
-        self.assertIn("用户来了，取消", src)
+        self.assertIn("用户来了，把", src)
+        self.assertIn("顺延", src)
+        self.assertNotIn('jobs["dialogue"]["next_at"] = None\n        session["next_wake_at"] = None', src)
         self.assertIn('session["agent_busy_at"]', src)
         self.assertIn("她上一轮还在跑", src)
 
