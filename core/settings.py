@@ -60,7 +60,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     "catch_up_delay_minutes": 0,
         # 用户说话时是否取消临近的那次对话唤醒
         "cancel_on_user_message": True,
-        "cancel_window_minutes": 15,
+        "cancel_window_minutes": 0,
         "timezone": "",
     },
     "hobby": {
@@ -494,8 +494,8 @@ class Settings:
 
     @property
     def cancel_window_minutes(self) -> int:
-        """只取消这么多分钟以内的唤醒；更远的不动。"""
-        return as_int(self.raw("wake", "cancel_window_minutes"), 15, 1, 120)
+        """只取消这么多分钟以内的唤醒；0 = 不限（用户一说话就清掉当前排期）。"""
+        return as_int(self.raw("wake", "cancel_window_minutes"), 0, 0, 120)
 
     @property
     def catch_up_missed_wakes(self) -> bool:

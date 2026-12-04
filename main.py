@@ -46,7 +46,7 @@ from .core.tools import (
 )
 
 PLUGIN_NAME = "astrbot_plugin_proactive_mind"
-PLUGIN_VERSION = "0.6.21"
+PLUGIN_VERSION = "0.6.22"
 
 _BV_RE = links.BV_RE
 
@@ -1042,14 +1042,16 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
         """
         if not self.settings.cancel_on_user_message:
             return
-        window = int(self.settings.cancel_window_minutes) * 60
+        window = int(self.settings.cancel_window_minutes) * 60   # 0 = 不限
         jobs = jobs_mod.ensure_jobs(session)
         when = timeutil.from_iso(jobs["dialogue"].get("next_at"))
         if when is None:
             return
         now = timeutil.now(self.scheduler.tz)
         delta = (when - now).total_seconds()
-        if not (0 <= delta <= window):
+        if delta < 0:
+            return
+        if window > 0 and delta > window:
             return
         jobs["dialogue"]["next_at"] = None
         session["next_wake_at"] = None
@@ -1057,7 +1059,7 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
         self.scheduler.cancel(umo, kind=jobs_mod.KIND_DIALOGUE)
         self.log.info(
             f"[proactive_mind] 收到用户消息，清掉 {int(delta)} 秒后的对话唤醒"
-            f"（{timeutil.iso(when)}，窗口 {window // 60} 分钟）；她这轮回复后会重排"
+            f"（{timeutil.iso(when)}，窗口 {'不限' if window == 0 else str(window // 60) + ' 分钟'}）；她这轮回复后会重排"
         )
 
     def _schedule_user_trigger(

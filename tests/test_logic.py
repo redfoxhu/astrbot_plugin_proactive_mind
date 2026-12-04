@@ -1024,10 +1024,10 @@ class CancelOnUserMessageTests(unittest.TestCase):
     def test_settings_defaults(self) -> None:
         s = make_settings()
         self.assertTrue(s.cancel_on_user_message)
-        self.assertEqual(s.cancel_window_minutes, 15)
+        self.assertEqual(s.cancel_window_minutes, 0)
 
     def test_window_clamp(self) -> None:
-        self.assertEqual(make_settings(**{"wake.cancel_window_minutes": 0}).cancel_window_minutes, 1)
+        self.assertEqual(make_settings(**{"wake.cancel_window_minutes": 0}).cancel_window_minutes, 0)
         self.assertEqual(make_settings(**{"wake.cancel_window_minutes": 999}).cancel_window_minutes, 120)
 
     def test_code_paths(self) -> None:
@@ -1267,6 +1267,20 @@ class SdPromptExampleTests(unittest.TestCase):
         ):
             self.assertIn(key, mind, f"{key} 不在 DEFAULTS[mind] 里，面板保存会被静默丢弃")
         self.assertNotIn("sd_prompt_example", mind)
+
+class CountdownTickTests(unittest.TestCase):
+    """面板倒计时要每秒跳（2026-12-04 反馈：20 秒才变一次）。"""
+
+    def test_tick_uses_data_target(self) -> None:
+        js = (PLUGIN_ROOT / "pages" / "mind" / "app.js").read_text(encoding="utf-8")
+        self.assertIn('data-role="countdown"', js)
+        self.assertIn("data-target", js)
+        # tick 里必须真的重算，而不是空函数
+        body = js.split("function tickCountdown()", 1)[1].split("async function load", 1)[0]
+        self.assertIn("humanCountdown", body)
+        self.assertIn("Date.now()", body)
+        self.assertNotIn("if (!nodes.length) return;\n  }", body)
+
 
 class NoticeEventGuardTests(unittest.TestCase):
     """QQ 通知事件（戳一戳/群通知）不能当成"用户来了"（2026-12-04 12:38 那次被误触发）。"""

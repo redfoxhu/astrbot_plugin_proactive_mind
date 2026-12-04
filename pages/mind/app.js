@@ -112,9 +112,12 @@
     if (!job) return "";
     // 没有下次时间：不显示绿色节奏行（取消本次 / 已终止都静默）
     if (!job.next_at) return "";
+    var target = Date.parse(job.next_at);   // 服务端给的是带时区 ISO
+    if (!isFinite(target)) target = Date.now() + (Number(job.countdown) || 0) * 1000;
     return (
       '<span class="badge ok">' + label + "：" + esc(job.human) +
-      "（还有 " + humanCountdown(job.countdown) + "）</span>"
+      '（还有 <span data-role="countdown" data-target="' + target + '">' +
+      humanCountdown(job.countdown) + "</span>）</span>"
     );
   }
 
@@ -703,9 +706,15 @@
   }
 
   function tickCountdown() {
-    // 倒计时以服务端返回的 countdown 为基准，页面每秒推算
-    var nodes = document.querySelectorAll("[data-role=countdown]");
-    if (!nodes.length) return;
+    // 每秒按 data-target 重算，不用等下一次 load（原来 20 秒才跳一次）
+    var nodes = document.querySelectorAll('[data-role="countdown"]');
+    for (var i = 0; i < nodes.length; i++) {
+      var node = nodes[i];
+      var target = Number(node.getAttribute("data-target"));
+      if (!isFinite(target)) continue;
+      var left = Math.max(0, Math.floor((target - Date.now()) / 1000));
+      node.textContent = humanCountdown(left);
+    }
   }
 
   async function load() {
