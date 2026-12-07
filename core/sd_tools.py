@@ -44,6 +44,19 @@ DEFAULT_SIZE = (832, 1216)
 PLUGIN_NAME = "astrbot_plugin_proactive_mind"
 
 
+def plugin_data_dir() -> Path:
+    """插件数据目录：data/plugin_data/astrbot_plugin_proactive_mind/（不存在就建）。"""
+    base: Path | None = None
+    with contextlib.suppress(Exception):
+        from astrbot.core.utils.astrbot_path import get_astrbot_plugin_data_path
+
+        base = Path(get_astrbot_plugin_data_path()) / PLUGIN_NAME
+    if base is None:
+        base = Path("data") / "plugin_data" / PLUGIN_NAME
+    base.mkdir(parents=True, exist_ok=True)
+    return base
+
+
 def _output_dir() -> Path:
     """出图落盘目录：统一放在插件自己的 data/plugin_data/<插件名>/sd 下。
 

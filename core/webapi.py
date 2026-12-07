@@ -15,6 +15,7 @@ from typing import Any
 
 from . import flow as flow_mod
 from . import jobs as jobs_mod
+from . import hobby_inbox as inbox_mod
 from . import links
 from . import llm, timeutil, toolbox
 from .settings import DEFAULT_SD_TOOL_DESCRIPTION  # noqa: F401
@@ -55,6 +56,7 @@ CONFIG_PATCH_WHITELIST = {
     "mind.hobby_execute",
     "mind.wake_prompt",
     "mind.sd_tool_description",
+    "hobby.inbox_enabled",
     "mind.sd_self_hint_enabled",
     "mind.sd_self_markers",
     "mind.sd_self_anchor_tags",
@@ -124,6 +126,20 @@ _BOILERPLATE_REASONS = (
 )
 
 
+
+
+def _hobby_inbox_base() -> Path:
+    from .sd_tools import plugin_data_dir
+
+    return plugin_data_dir()
+
+
+def _hobby_files() -> list[dict[str, Any]]:
+    """爱好文件区列表（失败就返回空，别把面板整块搞挂）。"""
+    try:
+        return inbox_mod.list_files(_hobby_inbox_base())
+    except Exception:  # pragma: no cover
+        return []
 
 
 def _sd_recent(limit: int = 3) -> list[dict[str, Any]]:
@@ -239,6 +255,25 @@ class PageApi:
         jobs["hobby"]["watch_from"] = "panel" if url else None
         await self.plugin.store.save()
         return ok({"umo": umo, "watch_url": url, "part": part_out, "note": note})
+
+    async def post_hobby_upload(self) -> dict[str, Any]:
+        """面板拖入文件：base64 JSON 上传，落进 hobby_inbox/。"""
+        params = await _read_payload()
+        result = inbox_mod.save_file(
+            _hobby_inbox_base(),
+            str(params.get("name") or ""),
+            str(params.get("data") or ""),
+        )
+        if not result.get("ok"):
+            return fail(str(result.get("error") or "上传失败"))
+        return ok({"files": _hobby_files(), **result})
+
+    async def post_hobby_file_delete(self) -> dict[str, Any]:
+        params = await _read_payload()
+        result = inbox_mod.delete_file(_hobby_inbox_base(), str(params.get("name") or ""))
+        if not result.get("ok"):
+            return fail(str(result.get("error") or "删除失败"))
+        return ok({"files": _hobby_files(), **result})
 
     async def post_hobby_intent(self) -> dict[str, Any]:
         params = await _read_payload()
@@ -674,6 +709,7 @@ class PageApi:
                 "cleanup_enabled": settings.outbound_cleanup_enabled,
                 "cleanup_pattern": settings.outbound_cleanup_pattern,
             },
+            "hobby_files": _hobby_files(),
             "hint_defaults": {
                 "sd_tool_description": str(
                     (settings_defaults.get("mind") or {}).get("sd_tool_description", "")
@@ -838,6 +874,8 @@ ROUTES: tuple[tuple[str, str, list[str], str], ...] = (
     ("hobby/set", "post_hobby_set", ["POST"], "proactive-mind set hobby time"),
     ("hobby/intent", "post_hobby_intent", ["POST"], "proactive-mind set hobby intent"),
     ("hobby/watch", "post_hobby_watch", ["POST"], "proactive-mind set hobby watch url"),
+    ("hobby/upload", "post_hobby_upload", ["POST"], "proactive-mind upload hobby inbox file"),
+    ("hobby/file/delete", "post_hobby_file_delete", ["POST"], "proactive-mind delete hobby inbox file"),
     ("temp/add", "post_temp_add", ["POST"], "proactive-mind add temp job"),
     ("temp/set", "post_temp_set", ["POST"], "proactive-mind update temp job time"),
     ("temp/cancel", "post_temp_cancel", ["POST"], "proactive-mind cancel temp job"),

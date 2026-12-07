@@ -224,6 +224,125 @@
     );
   }
 
+  function tempCountdown(item) {
+    // 临时提醒的绿色倒计时：和对话/爱好一样走 tickCountdown 每秒刷新
+    if (!item || !item.next_at) return "";
+    var target = Date.parse(item.next_at);
+    if (!isFinite(target)) return "";
+    var left = Math.max(0, Math.floor((target - Date.now()) / 1000));
+    return ' <span class="badge ok temp-cd">还有 <span data-role="countdown" data-target="' +
+      target + '">' + humanCountdown(left) + "</span></span>";
+  }
+
+  function fmtSize(bytes) {
+    var n = Number(bytes) || 0;
+    if (n >= 1024 * 1024) return (n / 1024 / 1024).toFixed(1) + " MB";
+    if (n >= 1024) return Math.round(n / 1024) + " KB";
+    return n + " B";
+  }
+
+  function renderHobbyFiles(files) {
+    var box = document.getElementById("hobby-files");
+    if (!box) return;
+    var rows = files || [];
+    if (!rows.length) {
+      box.innerHTML = '<div class="empty">还没有文件。拖进来后，她每轮爱好开始前会先读完再动手。</div>';
+      return;
+    }
+    box.innerHTML =
+      '<div class="hfile-head">' + rows.length + " 个文件（每轮爱好先读）</div>" +
+      rows
+        .map(function (f) {
+          return (
+            '<div class="hfile"><span class="hname">' + esc(f.name) + "</span>" +
+            '<span class="muted">' + fmtSize(f.size) + " · " + esc(f.mtime || "") + "</span>" +
+            '<button class="danger ghost" data-action="del-hobby-file" data-name="' + esc(f.name) +
+            '">删除</button></div>'
+          );
+        })
+        .join("");
+  }
+
+  function fileToPayload(file) {
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onload = function () {
+        resolve({ name: file.name, data: String(reader.result || "") });
+      };
+      reader.onerror = function () { reject(reader.error); };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function uploadHobbyFiles(fileList) {
+    var files = Array.prototype.slice.call(fileList || []);
+    if (!files.length) return;
+    var okCount = 0;
+    var errors = [];
+    for (var i = 0; i < files.length; i++) {
+      try {
+        var payload = await fileToPayload(files[i]);
+        var res = await apiPost("hobby/upload", payload);
+        if (res && res.files) renderHobbyFiles(res.files);
+        okCount += 1;
+      } catch (err) {
+        errors.push(files[i].name + "：" + ((err && err.message) || err));
+      }
+    }
+    if (errors.length) toast("部分文件没传上：" + errors.join("；"));
+    else toast("已加入投喂区（" + okCount + " 个），下轮爱好会先读");
+  }
+
+  function bindHobbyDrop() {
+    var zone = document.getElementById("hobby-drop");
+    var input = document.getElementById("hobby-file-input");
+    if (!zone || !input) return;
+    if (zone.dataset.bound === "1") return;
+    zone.dataset.bound = "1";
+
+    zone.addEventListener("click", function () { input.click(); });
+    input.addEventListener("change", function () {
+      uploadHobbyFiles(input.files);
+      input.value = "";
+    });
+    ["dragenter", "dragover"].forEach(function (name) {
+      zone.addEventListener(name, function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        zone.classList.add("hover");
+      });
+    });
+    ["dragleave", "drop"].forEach(function (name) {
+      zone.addEventListener(name, function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        zone.classList.remove("hover");
+      });
+    });
+    zone.addEventListener("drop", function (ev) {
+      var dt = ev.dataTransfer;
+      if (dt && dt.files && dt.files.length) uploadHobbyFiles(dt.files);
+    });
+
+    var list = document.getElementById("hobby-files");
+    if (list && list.dataset.bound !== "1") {
+      list.dataset.bound = "1";
+      list.addEventListener("click", async function (ev) {
+        var btn = ev.target.closest('[data-action="del-hobby-file"]');
+        if (!btn) return;
+        var name = btn.getAttribute("data-name") || "";
+        if (!name) return;
+        try {
+          var res = await apiPost("hobby/file/delete", { name: name });
+          if (res && res.files) renderHobbyFiles(res.files);
+          toast("已删除：" + name);
+        } catch (err) {
+          toast("删除失败：" + ((err && err.message) || err));
+        }
+      });
+    }
+  }
+
   function renderTemp(session) {
     var items = session.temp || [];
     // 每条临时提醒各有一个自己的时间输入框；有几条就有几个具体时间
@@ -232,8 +351,9 @@
           .map(function (item) {
             return (
               '<div class="temp-item" data-temp="' + esc(item.id) + '">' +
-              '<div class="meta"><b>' + esc(item.human || item.next_at || "") + "</b>（" +
-              esc(item.created_by || "-") + "）" + esc(item.note || "") + "</div>" +
+              '<div class="meta"><b>' + esc(item.human || item.next_at || "") + "</b>" +
+              tempCountdown(item) +
+              "（" + esc(item.created_by || "-") + "）" + esc(item.note || "") + "</div>" +
               '<div class="actions">' +
               '<input type="datetime-local" data-role="temp-input" data-temp="' + esc(item.id) +
               '" value="' + esc(toLocalInput(item.next_at)) + '" />' +
@@ -731,6 +851,7 @@
           // 正在编辑爱好计划时也不重绘会话卡，避免把用户正在输入的 textarea 冲掉
           if (!isEditing() && !view.editingIntent) renderSessions(data);
         }],
+        ["投喂区", function () { renderHobbyFiles(data.hobby_files); bindHobbyDrop(); }],
         ["提示词", function () { renderHints(data); }],
         ["出站处理", function () { renderOutbound(data); }],
         ["轨迹", function () { renderTraces(data); }],

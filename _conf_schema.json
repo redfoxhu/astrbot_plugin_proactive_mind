@@ -304,6 +304,12 @@
         "hint": "默认关闭（全库 active）；开启后只读当前人格/作用域的记忆。",
         "type": "bool",
         "default": false
+      },
+      "inbox_enabled": {
+        "description": "爱好轮先读投喂区文件",
+        "hint": "开启=每轮爱好开始时，先在提示里列出面板「爱好投喂区」的文件，并让她先读完再动手；关闭=不注入。",
+        "type": "bool",
+        "default": true
       }
     }
   },

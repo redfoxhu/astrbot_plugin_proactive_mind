@@ -1268,6 +1268,64 @@ class SdPromptExampleTests(unittest.TestCase):
             self.assertIn(key, mind, f"{key} 不在 DEFAULTS[mind] 里，面板保存会被静默丢弃")
         self.assertNotIn("sd_prompt_example", mind)
 
+class HobbyInboxTests(unittest.TestCase):
+    """爱好投喂区：面板拖文件 → 每轮爱好先读（2026-12-07 新增）。"""
+
+    def test_save_and_list(self) -> None:
+        import base64
+        import tempfile
+        from core import hobby_inbox as H
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            res = H.save_file(base, "计划.md", base64.b64encode("先看 SG10-2".encode()).decode())
+            self.assertTrue(res["ok"], res)
+            rows = H.list_files(base)
+            self.assertEqual([r["name"] for r in rows], ["计划.md"])
+            self.assertIn("计划.md", H.prompt_block(base))
+            self.assertTrue(H.delete_file(base, "计划.md")["ok"])
+            self.assertEqual(H.list_files(base), [])
+
+    def test_reject_bad_input(self) -> None:
+        import base64
+        import tempfile
+        from core import hobby_inbox as H
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            self.assertFalse(H.save_file(base, "a.exe", base64.b64encode(b"MZ").decode())["ok"])
+            self.assertFalse(H.save_file(base, "../../etc/passwd.md", "")["ok"])
+            ok = H.save_file(base, "../逃逸.md", base64.b64encode("x".encode()).decode())
+            self.assertTrue(ok["ok"])
+            self.assertEqual(ok["name"], "逃逸.md")   # 路径成分被剥掉
+
+    def test_prompt_block_empty_when_no_files(self) -> None:
+        import tempfile
+        from core import hobby_inbox as H
+
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(H.prompt_block(Path(tmp)), "")
+
+    def test_state_and_routes_wired(self) -> None:
+        src = (PLUGIN_ROOT / "core" / "webapi.py").read_text(encoding="utf-8")
+        self.assertIn("hobby_files", src)
+        self.assertIn('("hobby/upload"', src)
+        self.assertIn('("hobby/file/delete"', src)
+        self.assertIn("hobby.inbox_enabled", src)
+
+    def test_hobby_block_injects_inbox(self) -> None:
+        src = (PLUGIN_ROOT / "main.py").read_text(encoding="utf-8")
+        self.assertIn("hobby_inbox", src)
+        self.assertIn("prompt_block(", src)
+
+    def test_temp_countdown_in_panel(self) -> None:
+        js = (PLUGIN_ROOT / "pages" / "mind" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("function tempCountdown", js)
+        self.assertIn("temp-cd", js)
+        html = (PLUGIN_ROOT / "pages" / "mind" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('id="hobby-drop"', html)
+
+
 class CountdownTickTests(unittest.TestCase):
     """面板倒计时要每秒跳（2026-12-04 反馈：20 秒才变一次）。"""
 

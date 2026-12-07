@@ -619,3 +619,31 @@ details.fold .sd-item .sd-prompt {
 }
 details.fold .badge.ok { color: #2e7d32; border-color: #2e7d32; }
 details.fold .badge.fail { color: #c62828; border-color: #c62828; }
+
+/* 爱好投喂区 */
+.dropzone {
+  border: 2px dashed var(--pm-line, #3a3a44);
+  border-radius: 10px;
+  padding: 18px;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color .15s, background .15s;
+  min-width: 280px;
+}
+.dropzone.hover {
+  border-color: var(--pm-ok, #4ade80);
+  background: rgba(74, 222, 128, .07);
+}
+.dropzone-tip { font-weight: 600; margin-bottom: 4px; }
+.hfile-list { flex: 1 1 auto; min-width: 240px; }
+.hfile-head { font-size: 12px; opacity: .7; margin-bottom: 6px; }
+.hfile {
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 8px; border-radius: 8px;
+  background: rgba(255, 255, 255, .04);
+  margin-bottom: 6px;
+}
+.hfile .hname { font-weight: 600; word-break: break-all; }
+.hfile .muted { flex: 1 1 auto; font-size: 12px; opacity: .7; }
+/* 临时提醒的倒计时 */
+.temp-cd { margin-left: 6px; }

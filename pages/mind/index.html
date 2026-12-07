@@ -66,9 +66,25 @@
             <button class="primary" id="btn-save-sd-tool-desc">保存</button>
             <button class="ghost" id="btn-reset-sd-tool-desc">恢复默认</button>
           </div>
-        </div>
+      </div>
       </div>
     </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <b>爱好投喂区</b>
+        <span class="muted">拖文件进来（txt / md / json / 脚本），每轮爱好开始时她会先读完这些再动手</span>
+      </div>
+      <div class="panel-row">
+        <div id="hobby-drop" class="dropzone">
+          <div class="dropzone-tip">把文件拖到这里</div>
+          <div class="muted">或点这里选择文件 · 单个不超过 2 MB · 文本/脚本类</div>
+          <input type="file" id="hobby-file-input" multiple hidden />
+        </div>
+        <div id="hobby-files" class="hfile-list"></div>
+      </div>
+    </section>
+
     </div>
 
     <div class="panel-row two-col">
@@ -204,7 +220,6 @@
       <div id="outbound-preview" class="sub"></div>
     </section>
 
-    </section>
     </div>
 
     <h2>会话与三类作业</h2>

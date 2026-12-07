@@ -46,7 +46,7 @@ from .core.tools import (
 )
 
 PLUGIN_NAME = "astrbot_plugin_proactive_mind"
-PLUGIN_VERSION = "0.6.22"
+PLUGIN_VERSION = "0.7.0"
 
 _BV_RE = links.BV_RE
 
@@ -619,6 +619,17 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
             lines.append("  （暂无爱好记忆）")
 
         # ③ 本轮要求（面板可改，可恢复默认）
+        # 面板投喂的文件：每轮爱好开始前先读
+        with contextlib.suppress(Exception):
+            from .core import hobby_inbox as inbox_mod
+            from .core import sd_tools as sd_mod
+
+            if self.settings.hobby_inbox_enabled:
+                block = inbox_mod.prompt_block(sd_mod.plugin_data_dir())
+                if block:
+                    lines.append("")
+                    lines.append(block)
+
         hint = (self.settings.hobby_hint or "").strip()
         if hint:
             lines.append("")

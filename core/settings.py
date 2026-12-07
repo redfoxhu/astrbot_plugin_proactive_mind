@@ -64,6 +64,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "timezone": "",
     },
     "hobby": {
+        "inbox_enabled": True,
         "memory_count": 30,
         "flow_count": 20,
         "memory_tag": "proactive_hobby",
@@ -710,6 +711,11 @@ class Settings:
     def wake_hint(self) -> str:
         """到点唤醒轮注入的提示模板，支持 {topic} / {since} / {kind}。"""
         return as_str(self.raw("mind", "wake_hint"), "")
+
+    @property
+    def hobby_inbox_enabled(self) -> bool:
+        """爱好轮开始前是否先读面板投喂的文件。"""
+        return as_bool(self.raw("hobby", "inbox_enabled"), True)
 
     @property
     def hobby_hint(self) -> str:
