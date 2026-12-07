@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import difflib
+import re
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -72,6 +74,71 @@ def _brief_args(args: Any, max_chars: int = 160) -> dict[str, Any]:
         else:
             brief[name] = "{…}"
     return brief
+
+
+TOPIC_SPLIT = re.compile(r"[｜|；;。，,、\n]+")
+
+def _norm(text: str) -> str:
+    """去掉标点与空白，用于比较。"""
+    return re.sub(r"[\s，,。；;、｜|·…\-—（）()\[\]【】「」“”\"']", "", str(text or ""))
+
+
+def _bigrams(text: str) -> set[str]:
+    text = _norm(text)
+    return {text[i:i + 2] for i in range(len(text) - 1)} or ({text} if text else set())
+
+
+def merge_topic_diff(
+    current: str, incoming: str, *, threshold: float = 0.7
+) -> tuple[str, list[str], list[str]]:
+    """把新话题按**分句**并进旧话题：重复/高度相似的分句丢掉，只留真正不一样的部分。
+
+    判重三种，命中任一即丢：
+    * 该句（去标点）是旧话题的子串，或旧话题某句是它的子串；
+    * 与旧话题某句的字符相似度 ≥ ``threshold``（``difflib``）；
+    * 该句的二字组合 ≥80% 都能在旧话题里找到（换语序的重复）。
+
+    注意：**纯改写**（同一件事换一套词）字符串法识别不了，那种要语义模型。
+
+    Returns:
+        ``(合并后文本, 新增的句子, 丢掉的句子)``
+    """
+    base = str(current or "").strip()
+    text = str(incoming or "").strip()
+    if not text:
+        return base, [], []
+    if not base:
+        return text, [text], []
+    base_clauses = [c for c in (s.strip() for s in TOPIC_SPLIT.split(base)) if c]
+    base_norm = [_norm(c) for c in base_clauses]
+    whole = _norm(base)
+    whole_bigrams = _bigrams(base)
+    added: list[str] = []
+    dropped: list[str] = []
+    for clause in (s.strip() for s in TOPIC_SPLIT.split(text)):
+        if not clause:
+            continue
+        key = _norm(clause)
+        if not key:
+            continue
+        if key in whole or (len(key) >= 4 and any(key in old or old in key for old in base_norm if old)):
+            dropped.append(clause)
+            continue
+        if any(
+            difflib.SequenceMatcher(None, key, old).ratio() >= threshold
+            for old in base_norm
+            if old
+        ):
+            dropped.append(clause)
+            continue
+        grams = _bigrams(clause)
+        if grams and len(grams & whole_bigrams) / len(grams) >= 0.8:
+            dropped.append(clause)
+            continue
+        added.append(clause)
+    if not added:
+        return base, [], dropped
+    return base + "｜" + "，".join(added), added, dropped
 
 
 class DecisionEngine:
@@ -735,14 +802,17 @@ class DecisionEngine:
         text = str(marker_topic or "").strip()
         if text:
             current = str(dialogue.get("topic") or "").strip()
-            piece = text
-            if current:
-                merged = current if text in current else f"{current}｜{piece}"
-            else:
-                merged = piece
+            merged, added, dropped = merge_topic_diff(
+                current, text, threshold=float(self.settings.topic_merge_similarity)
+            )
             dialogue["topic"] = merged[:120]
             dialogue["topic_at"] = timeutil.iso(now)
             dialogue["topic_from"] = "hobby_marker"
+            trace_merge = {"added": len(added), "dropped": len(dropped)}
+            self.log.info(
+                f"[proactive_mind] 话题合并：新增 {len(added)} 句 / 去重 {len(dropped)} 句"
+                f"（阈值 {self.settings.topic_merge_similarity}）→ {merged[:80]}"
+            )
 
         # B 方案：对话时间只许提前，不许推后
         if hobby_when is not None and self.settings.merge_hobby_time_into_dialogue:

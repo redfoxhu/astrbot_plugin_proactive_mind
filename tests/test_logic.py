@@ -1268,6 +1268,67 @@ class SdPromptExampleTests(unittest.TestCase):
             self.assertIn(key, mind, f"{key} 不在 DEFAULTS[mind] 里，面板保存会被静默丢弃")
         self.assertNotIn("sd_prompt_example", mind)
 
+class MergeTopicDiffTests(unittest.TestCase):
+    """爱好轮话题合并：只保留不一样的分句（2026-12-08 需求）。"""
+
+    def test_identical_keeps_old(self) -> None:
+        from core.decide import merge_topic_diff
+
+        cur = "抽的地方按他说的来，别自己加戏，收尾要问他要不要洗澡"
+        merged, added, dropped = merge_topic_diff(cur, "抽的地方按他说的来")
+        self.assertEqual(merged, cur)
+        self.assertEqual(added, [])
+        self.assertEqual(len(dropped), 1)
+
+    def test_only_new_clause_appended(self) -> None:
+        from core.decide import merge_topic_diff
+
+        cur = "抽的地方按他说的来，别自己加戏"
+        merged, added, dropped = merge_topic_diff(cur, "别自己加戏，抽的地方按他说的来，收尾顺带把手机扒走")
+        self.assertEqual(added, ["收尾顺带把手机扒走"])
+        self.assertEqual(len(dropped), 2)
+        self.assertTrue(merged.startswith(cur))
+        self.assertIn("收尾顺带把手机扒走", merged)
+
+    def test_unrelated_appended(self) -> None:
+        from core.decide import merge_topic_diff
+
+        merged, added, _ = merge_topic_diff("先哄他睡，别让他摸手机", "明天早上问他吃了没")
+        self.assertEqual(added, ["明天早上问他吃了没"])
+        self.assertIn("｜", merged)
+
+    def test_empty_current(self) -> None:
+        from core.decide import merge_topic_diff
+
+        merged, added, _ = merge_topic_diff("", "看完 SG12-P5 就写记录")
+        self.assertEqual(merged, "看完 SG12-P5 就写记录")
+        self.assertEqual(added, ["看完 SG12-P5 就写记录"])
+
+    def test_threshold_controls_aggressiveness(self) -> None:
+        from core.decide import merge_topic_diff
+
+        cur = "九点二十趁他没缓过来压上去第二轮"
+        loose = merge_topic_diff(cur, "九点二十压上去第二轮", threshold=0.4)[1]
+        strict = merge_topic_diff(cur, "九点二十压上去第二轮", threshold=1.0)[1]
+        self.assertLessEqual(len(loose), len(strict))
+
+    def test_paraphrase_limitation(self) -> None:
+        """纯改写（换一套词说同一件事）字符串法去不掉——这是已知边界，不是回归。"""
+        from core.decide import merge_topic_diff
+
+        cur = "十点四十五收场后逼他去洗澡，把手机扒走"
+        merged, added, _ = merge_topic_diff(cur, "收场之后让他洗澡，再顺手把手机从手里扒走")
+        self.assertTrue(added)
+        self.assertIn("｜", merged)
+
+    def test_settings_and_wiring(self) -> None:
+        s = make_settings()
+        self.assertAlmostEqual(s.topic_merge_similarity, 0.7)
+        src = (PLUGIN_ROOT / "core" / "decide.py").read_text(encoding="utf-8")
+        self.assertIn("merge_topic_diff(", src)
+        self.assertIn("话题合并：新增", src)
+
+
 class HobbyInboxTests(unittest.TestCase):
     """爱好投喂区：面板拖文件 → 每轮爱好先读（2026-12-07 新增）。"""
 

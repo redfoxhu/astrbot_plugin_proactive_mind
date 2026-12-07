@@ -56,6 +56,7 @@ CONFIG_PATCH_WHITELIST = {
     "mind.hobby_execute",
     "mind.wake_prompt",
     "mind.sd_tool_description",
+    "mind.topic_merge_similarity",
     "hobby.inbox_enabled",
     "mind.sd_self_hint_enabled",
     "mind.sd_self_markers",

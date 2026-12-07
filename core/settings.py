@@ -124,6 +124,8 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     "sd_self_steps": 30,
     "sd_self_cfg": 6.0,
     "merge_hobby_topic_into_dialogue": True,
+    # 话题合并的相似度阈值：同一句/换语序的重复按这个比例丢掉
+    "topic_merge_similarity": 0.7,
     "merge_hobby_time_into_dialogue": True,
         # 投递后等这么久还没回复，才补垫保底（秒）
         "provisional_grace_seconds": 120,
@@ -735,6 +737,16 @@ class Settings:
     @property
     def merge_hobby_time_into_dialogue(self) -> bool:
         return as_bool(self.raw("mind", "merge_hobby_time_into_dialogue"), True)
+
+    @property
+    def topic_merge_similarity(self) -> float:
+        """话题合并时判定"重复"的相似度阈值（0.4–1.0，越小越激进）。"""
+        raw = self.raw("mind", "topic_merge_similarity")
+        try:
+            value = float(raw) if raw is not None and str(raw).strip() else 0.7
+        except (TypeError, ValueError):
+            value = 0.7
+        return max(0.4, min(1.0, value))
 
     @property
     def merge_hobby_topic_into_dialogue(self) -> bool:
