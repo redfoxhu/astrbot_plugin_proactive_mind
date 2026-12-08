@@ -1268,6 +1268,26 @@ class SdPromptExampleTests(unittest.TestCase):
             self.assertIn(key, mind, f"{key} 不在 DEFAULTS[mind] 里，面板保存会被静默丢弃")
         self.assertNotIn("sd_prompt_example", mind)
 
+class TopicScopeTests(unittest.TestCase):
+    """去重只作用于「爱好轮并进对话话题」；对话轮的标记直接整体替换（不合并、不去重）。"""
+
+    def test_dedupe_only_in_hobby_merge(self) -> None:
+        src = (PLUGIN_ROOT / "core" / "decide.py").read_text(encoding="utf-8")
+        calls = [line for line in src.splitlines() if "merge_topic_diff(" in line and "def " not in line]
+        self.assertEqual(len(calls), 1, f"merge_topic_diff 只该在 _merge_dialogue_topic 里调用一次，实际：{calls}")
+        # 调用点必须在 hobby 合并函数体内
+        hobby_body = src.split("def _merge_dialogue_topic", 1)[1].split("def _schedule_hobby", 1)[0]
+        self.assertIn("merge_topic_diff(", hobby_body)
+
+    def test_dialogue_marker_replaces_verbatim(self) -> None:
+        src = (PLUGIN_ROOT / "core" / "decide.py").read_text(encoding="utf-8")
+        hits = [line.strip() for line in src.splitlines() if 'jobs["dialogue"]["topic"] = marker_topic' in line]
+        self.assertTrue(hits, "找不到对话标记写入话题的语句")
+        for line in hits:
+            self.assertNotIn("merge_topic_diff", line)
+            self.assertNotIn("current", line)
+
+
 class MergeTopicDiffTests(unittest.TestCase):
     """爱好轮话题合并：只保留不一样的分句（2026-12-08 需求）。"""
 
