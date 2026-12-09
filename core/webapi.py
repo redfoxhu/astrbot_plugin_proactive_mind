@@ -361,10 +361,17 @@ class PageApi:
         return ok(result) if result.get("ok") else fail(str(result.get("error")))
 
     async def post_dialogue_topic(self) -> dict[str, Any]:
-        """面板直接改写对话的『下次话题』（来源记为 panel）。"""
+        """面板直接改写对话的『下次话题』。
+
+        默认来源记为 panel；也接受 ``from=marker|tool|hobby_marker``，
+        用于修正历史条目的来源标注（例如把误标成爱好轮合并的改回标记）。
+        """
         params = await _read_payload()
         umo = str(params.get("umo") or "").strip()
         topic = str(params.get("topic") or "").strip()
+        source = str(params.get("from") or "panel").strip()
+        if source not in {"panel", "marker", "tool", "hobby_marker"}:
+            source = "panel"
         if not umo:
             return fail("缺少 umo")
         store = self.plugin.store
@@ -372,9 +379,9 @@ class PageApi:
         jobs = jobs_mod.ensure_jobs(session)
         jobs["dialogue"]["topic"] = topic[:120] or None
         jobs["dialogue"]["topic_at"] = timeutil.now_iso() if topic else None
-        jobs["dialogue"]["topic_from"] = "panel" if topic else None
+        jobs["dialogue"]["topic_from"] = source if topic else None
         await store.save()
-        return ok({"umo": umo, "topic": jobs["dialogue"]["topic"]})
+        return ok({"umo": umo, "topic": jobs["dialogue"]["topic"], "from": jobs["dialogue"]["topic_from"]})
 
     async def post_bili_parse(self) -> dict[str, Any]:
         """干跑：只看粘贴内容能解析出哪些字段（不写配置、不联网）。"""
