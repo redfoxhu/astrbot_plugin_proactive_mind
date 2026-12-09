@@ -1268,6 +1268,18 @@ class SdPromptExampleTests(unittest.TestCase):
             self.assertIn(key, mind, f"{key} 不在 DEFAULTS[mind] 里，面板保存会被静默丢弃")
         self.assertNotIn("sd_prompt_example", mind)
 
+    def test_all_marker_sites_set_from(self) -> None:
+        """凡是从标记写话题的地方，都必须同时写 topic_from，否则面板来源会沿用旧值。"""
+        src = (PLUGIN_ROOT / "core" / "decide.py").read_text(encoding="utf-8")
+        lines = src.splitlines()
+        bad = []
+        for i, line in enumerate(lines):
+            if 'jobs["dialogue"]["topic"] = marker_topic' in line:
+                window = "\n".join(lines[i:i + 6])
+                if '"topic_from"] = "marker"' not in window:
+                    bad.append(i + 1)
+        self.assertEqual(bad, [], f"这些行写话题却没写 topic_from：{bad}")
+
 class TopicSourceLabelTests(unittest.TestCase):
     """话题来源必须与实际写入者一致；上一轮没标记要把旧话题清干净（2026-12-09）。"""
 

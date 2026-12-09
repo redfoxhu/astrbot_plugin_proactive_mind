@@ -306,7 +306,14 @@ class DecisionEngine:
             if marker_topic:
                 jobs["dialogue"]["topic"] = marker_topic[:120]
                 jobs["dialogue"]["topic_at"] = timeutil.iso(now)
+                jobs["dialogue"]["topic_from"] = "marker"
                 trace["topic"] = marker_topic[:120]
+                trace["topic_from"] = "marker"
+            else:
+                # 本轮没给话题：旧话题作废（别让上上轮/爱好轮那条继续挂在面板上）
+                jobs["dialogue"]["topic"] = None
+                jobs["dialogue"]["topic_at"] = None
+                jobs["dialogue"]["topic_from"] = None
             tool_next = self._dialogue_set_by_tool(session, jobs)
             if not hint and tool_next:
                 # 她这一轮自己调了 pmind_schedule(kind=dialogue) —— 用她定的时间
@@ -607,6 +614,13 @@ class DecisionEngine:
             if marker_topic:
                 jobs["dialogue"]["topic"] = marker_topic[:120]
                 jobs["dialogue"]["topic_at"] = timeutil.iso(now)
+                jobs["dialogue"]["topic_from"] = "marker"
+                trace["topic"] = marker_topic[:120]
+                trace["topic_from"] = "marker"
+            else:
+                jobs["dialogue"]["topic"] = None
+                jobs["dialogue"]["topic_at"] = None
+                jobs["dialogue"]["topic_from"] = None
             raw_next = hint or dialogue_next
             if hint:
                 trace["next_from"] = "reply_marker"
