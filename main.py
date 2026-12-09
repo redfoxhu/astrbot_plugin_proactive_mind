@@ -46,7 +46,7 @@ from .core.tools import (
 )
 
 PLUGIN_NAME = "astrbot_plugin_proactive_mind"
-PLUGIN_VERSION = "0.7.1"
+PLUGIN_VERSION = "0.7.2"
 
 _BV_RE = links.BV_RE
 
@@ -922,6 +922,18 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
                                     ),
                                 )
                         return
+                    # 本轮没有新标记：把上上轮残留的话题清掉，别让旧话题继续冒充"下次要做的"
+                    with contextlib.suppress(Exception):
+                        if isinstance(wake_extra, dict) and umo:
+                            if self.engine is not None:
+                                session_now["jobs"]["dialogue"]["topic"] = None
+                                session_now["jobs"]["dialogue"]["topic_at"] = None
+                                session_now["jobs"]["dialogue"]["topic_from"] = None
+                                await self._save_state()
+                                self.log.info(
+                                    "[proactive_mind] 本轮无标记，已清掉旧话题"
+                                    f"（{umo}）"
+                                )
                     self.log.info(
                         f"[proactive_mind] 跳过重复记账：本次投递 {delivery_stamp} 已记过"
                     )

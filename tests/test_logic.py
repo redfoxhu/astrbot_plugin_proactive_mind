@@ -1268,6 +1268,28 @@ class SdPromptExampleTests(unittest.TestCase):
             self.assertIn(key, mind, f"{key} 不在 DEFAULTS[mind] 里，面板保存会被静默丢弃")
         self.assertNotIn("sd_prompt_example", mind)
 
+class TopicSourceLabelTests(unittest.TestCase):
+    """话题来源必须与实际写入者一致；上一轮没标记要把旧话题清干净（2026-12-09）。"""
+
+    def test_hobby_merge_keeps_source_when_nothing_added(self) -> None:
+        src = (PLUGIN_ROOT / "core" / "decide.py").read_text(encoding="utf-8")
+        body = src.split("def _merge_dialogue_topic", 1)[1].split("def _schedule_hobby", 1)[0]
+        self.assertIn("if added or not current:", body)
+        # topic_from 的赋值必须在"真的并进了内容"的条件里
+        seg = body.split("if added or not current:", 1)[1].split("self.log.info", 1)[0]
+        self.assertIn('dialogue["topic_from"] = "hobby_marker"', seg)
+
+    def test_no_marker_clears_stale_topic(self) -> None:
+        src = (PLUGIN_ROOT / "main.py").read_text(encoding="utf-8")
+        self.assertIn("本轮无标记，已清掉旧话题", src)
+        seg = src.split("本轮无标记，已清掉旧话题", 1)[0]
+        self.assertIn('session_now["jobs"]["dialogue"]["topic"] = None', seg)
+
+    def test_dialogue_marker_still_overrides_source(self) -> None:
+        src = (PLUGIN_ROOT / "core" / "decide.py").read_text(encoding="utf-8")
+        self.assertIn('jobs["dialogue"]["topic_from"] = "marker"', src)
+
+
 class TopicScopeTests(unittest.TestCase):
     """去重只作用于「爱好轮并进对话话题」；对话轮的标记直接整体替换（不合并、不去重）。"""
 

@@ -805,13 +805,16 @@ class DecisionEngine:
             merged, added, dropped = merge_topic_diff(
                 current, text, threshold=float(self.settings.topic_merge_similarity)
             )
-            dialogue["topic"] = merged[:120]
-            dialogue["topic_at"] = timeutil.iso(now)
-            dialogue["topic_from"] = "hobby_marker"
-            trace_merge = {"added": len(added), "dropped": len(dropped)}
+            # 只有真的并进了新内容，才把话题算成「爱好轮合并」；
+            # 全是重复时话题实际没变，来源要保留原来那个（否则面板会谎报来源）。
+            if added or not current:
+                dialogue["topic"] = merged[:120]
+                dialogue["topic_at"] = timeutil.iso(now)
+                dialogue["topic_from"] = "hobby_marker"
             self.log.info(
                 f"[proactive_mind] 话题合并：新增 {len(added)} 句 / 去重 {len(dropped)} 句"
-                f"（阈值 {self.settings.topic_merge_similarity}）→ {merged[:80]}"
+                f"（阈值 {self.settings.topic_merge_similarity}，来源保留="
+                f"{'否' if added or not current else '是'}）→ {merged[:80]}"
             )
 
         # B 方案：对话时间只许提前，不许推后
