@@ -343,6 +343,31 @@
     }
   }
 
+  function renderMemories(data) {
+    var box = document.getElementById("memories");
+    if (!box) return;
+    var mem = (data && data.last_memories) || {};
+    var blocks = mem.blocks || [];
+    if (!mem.at || !blocks.length) {
+      box.innerHTML = '<div class="empty">还没有抓到记忆注入（最近一轮没有记忆，或没装记忆插件）。</div>';
+      return;
+    }
+    var head =
+      '<div class="meta">时间：' + esc(mem.at) + "　条数：" + esc(String(mem.count || blocks.length)) +
+      "　字符：" + esc(String(mem.total_chars || "")) +
+      (mem.sources && mem.sources.length ? "　来源位置：" + esc(mem.sources.join(" / ")) : "") +
+      "</div>";
+    var items = blocks
+      .map(function (text, index) {
+        return (
+          '<div class="mem-item"><div class="mem-head">记忆块 #' + (index + 1) + "</div>" +
+          '<pre class="mem-text">' + esc(text) + "</pre></div>"
+        );
+      })
+      .join("");
+    box.innerHTML = head + items;
+  }
+
   function renderTemp(session) {
     var items = session.temp || [];
     // 每条临时提醒各有一个自己的时间输入框；有几条就有几个具体时间
@@ -852,6 +877,7 @@
           if (!isEditing() && !view.editingIntent) renderSessions(data);
         }],
         ["投喂区", function () { renderHobbyFiles(data.hobby_files); bindHobbyDrop(); }],
+        ["最近记忆", function () { renderMemories(data); }],
         ["提示词", function () { renderHints(data); }],
         ["出站处理", function () { renderOutbound(data); }],
         ["轨迹", function () { renderTraces(data); }],

@@ -1383,6 +1383,57 @@ class MergeTopicDiffTests(unittest.TestCase):
         self.assertIn("话题合并：新增", src)
 
 
+class InjectedMemoryTests(unittest.TestCase):
+    """面板「最近一轮注入的记忆」：只抓记忆块，不抓平台流水（2026-12-11）。"""
+
+    class _Req:
+        def __init__(self, **kw):
+            for k, v in kw.items():
+                setattr(self, k, v)
+
+    def test_extract_from_extra_parts(self) -> None:
+        from core.injected_memory import extract_memory_blocks
+
+        req = self._Req(
+            extra_user_content_parts=[
+                {"type": "text", "text": "普通对话流水"},
+                {"type": "text", "text": "<RAG-Faiss-Memory>记忆 #1 她说要吃西瓜</RAG-Faiss-Memory>"},
+            ]
+        )
+        got = extract_memory_blocks(req)
+        self.assertEqual(got["count"], 1)
+        self.assertIn("她说要吃西瓜", got["blocks"][0])
+        self.assertNotIn("普通对话流水", "".join(got["blocks"]))
+
+    def test_extract_from_system_prompt_and_messages(self) -> None:
+        from core.injected_memory import extract_memory_blocks
+
+        req = self._Req(
+            system_prompt="<memory>早期记忆 A</memory>",
+            messages=[{"role": "user", "content": [{"type": "text", "text": "<RAG-Faiss-Memory>B</RAG-Faiss-Memory>"}]}],
+        )
+        got = extract_memory_blocks(req)
+        self.assertEqual(got["count"], 2)
+        self.assertEqual(sorted(got["sources"]), ["messages", "system_prompt"])
+
+    def test_no_memory_returns_zero(self) -> None:
+        from core.injected_memory import extract_memory_blocks
+
+        got = extract_memory_blocks(self._Req(system_prompt="就只有人格和流水"))
+        self.assertEqual(got["count"], 0)
+        self.assertEqual(got["blocks"], [])
+
+    def test_panel_and_state_wired(self) -> None:
+        html = (PLUGIN_ROOT / "pages" / "mind" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('id="fold-memories"', html)
+        js = (PLUGIN_ROOT / "pages" / "mind" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("function renderMemories", js)
+        api = (PLUGIN_ROOT / "core" / "webapi.py").read_text(encoding="utf-8")
+        self.assertIn('"last_memories"', api)
+        src = (PLUGIN_ROOT / "main.py").read_text(encoding="utf-8")
+        self.assertIn("_capture_injected_memories", src)
+
+
 class HobbyInboxTests(unittest.TestCase):
     """爱好投喂区：面板拖文件 → 每轮爱好先读（2026-12-07 新增）。"""
 

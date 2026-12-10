@@ -647,3 +647,18 @@ details.fold .badge.fail { color: #c62828; border-color: #c62828; }
 .hfile .muted { flex: 1 1 auto; font-size: 12px; opacity: .7; }
 /* 临时提醒的倒计时 */
 .temp-cd { margin-left: 6px; }
+/* 最近一轮注入的记忆 */
+.mem-item { margin-top: 8px; }
+.mem-head { font-size: 12px; opacity: .7; margin-bottom: 4px; }
+.mem-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 320px;
+  overflow: auto;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, .04);
+  font-size: 12px;
+  line-height: 1.5;
+}

@@ -29,6 +29,7 @@ from astrbot.core.config.astrbot_config import AstrBotConfig
 
 from .core import flow as flow_mod
 from .core import jobs as jobs_mod
+from .core import injected_memory
 from .core import links
 from .core import timeutil, webapi
 from .core import toolbox
@@ -46,7 +47,7 @@ from .core.tools import (
 )
 
 PLUGIN_NAME = "astrbot_plugin_proactive_mind"
-PLUGIN_VERSION = "0.7.4"
+PLUGIN_VERSION = "0.8.0"
 
 _BV_RE = links.BV_RE
 
@@ -482,6 +483,25 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
         self._cancel_upcoming_dialogue_wake(umo, session)
         await self._save_state()
 
+    async def _capture_injected_memories(self, event: AstrMessageEvent, req) -> None:
+        """记录最近一轮被注入的记忆块（LivingMemory 的 <RAG-…Memory> 等）。"""
+        with contextlib.suppress(Exception):
+            umo = str(getattr(event, "unified_msg_origin", "") or "")
+            if not umo or not self.is_served(umo):
+                return
+            if not await self.ensure_initialized():
+                return
+            found = injected_memory.extract_memory_blocks(req)
+            session = self.store.session(umo)
+            session["last_memories"] = {
+                "at": timeutil.now_iso(self.scheduler.tz),
+                "count": int(found.get("count") or 0),
+                "total_chars": int(found.get("total_chars") or 0),
+                "sources": found.get("sources") or [],
+                "blocks": found.get("blocks") or [],
+            }
+            await self._save_state()
+
     @filter.on_astrbot_loaded()
     async def on_astrbot_loaded(self) -> None:
         await self.ensure_initialized()
@@ -502,6 +522,8 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
         """
         if not self.settings.enabled:
             return
+        # 先把她这轮拿到的记忆抓下来（面板「最近一轮注入的记忆」用），失败不影响主流程
+        await self._capture_injected_memories(event, req)
         parts: list[str] = []
 
         wake_extra = None

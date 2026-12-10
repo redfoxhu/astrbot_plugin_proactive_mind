@@ -643,6 +643,7 @@ class PageApi:
                         "stale": bool(age_hours is not None and age_hours >= settings.stale_hours),
                     },
                     "last_dialogue": await self._last_conversation_line(umo),
+                    "last_memories": session.get("last_memories") or {},
                     "last_echo": session.get("last_echo") or {},
                     "hobby_last": self._hobby_last_view(store),
                     "hobby_memories": await self._hobby_memory_view(settings),
