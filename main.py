@@ -47,7 +47,7 @@ from .core.tools import (
 )
 
 PLUGIN_NAME = "astrbot_plugin_proactive_mind"
-PLUGIN_VERSION = "0.8.0"
+PLUGIN_VERSION = "0.8.1"
 
 _BV_RE = links.BV_RE
 
@@ -493,12 +493,26 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
                 return
             found = injected_memory.extract_memory_blocks(req)
             session = self.store.session(umo)
+            blocks = list(found.get("blocks") or [])
+            # 工具循环里会有多次 LLM 请求：内容没变就不重复写盘
+            signature = (
+                int(found.get("count") or 0),
+                int(found.get("total_chars") or 0),
+                (blocks[0][:200] if blocks else ""),
+            )
+            previous = session.get("last_memories") or {}
+            if (
+                previous.get("signature") == list(signature)
+                and previous.get("blocks") == blocks
+            ):
+                return
             session["last_memories"] = {
                 "at": timeutil.now_iso(self.scheduler.tz),
                 "count": int(found.get("count") or 0),
                 "total_chars": int(found.get("total_chars") or 0),
                 "sources": found.get("sources") or [],
-                "blocks": found.get("blocks") or [],
+                "blocks": blocks,
+                "signature": list(signature),
             }
             await self._save_state()
 
