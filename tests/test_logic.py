@@ -1466,6 +1466,14 @@ class InjectedMemoryTests(unittest.TestCase):
         self.assertEqual(got["count"], 0)
         self.assertEqual(got["blocks"], [])
 
+    def test_capture_runs_in_last_hook(self) -> None:
+        """记忆注入可能排在我们后面：抓取必须放在极小 priority 的独立钩子里。"""
+        src = (PLUGIN_ROOT / "main.py").read_text(encoding="utf-8")
+        self.assertIn("@filter.on_llm_request(priority=-1000002)", src)
+        # inject_wake_hint 里不许再直接抓（那时 LivingMemory 可能还没注入）
+        body = src.split("async def inject_wake_hint", 1)[1].split("@filter.on_llm_request", 1)[0]
+        self.assertNotIn("await self._capture_injected_memories(event, req)", body)
+
     def test_render_skips_when_unchanged(self) -> None:
         """20 秒整页刷新不许把记忆区的滚动位置拽回顶部：内容没变就跳过重绘。"""
         js = (PLUGIN_ROOT / "pages" / "mind" / "app.js").read_text(encoding="utf-8")

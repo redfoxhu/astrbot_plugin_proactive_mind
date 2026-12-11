@@ -47,7 +47,7 @@ from .core.tools import (
 )
 
 PLUGIN_NAME = "astrbot_plugin_proactive_mind"
-PLUGIN_VERSION = "0.9.0"
+PLUGIN_VERSION = "0.9.1"
 
 _BV_RE = links.BV_RE
 
@@ -492,6 +492,13 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
         self._cancel_upcoming_dialogue_wake(umo, session)
         await self._save_state()
 
+    # 记忆注入由 LivingMemory 在 OnLLMRequestEvent 里追加到 extra_user_content_parts，
+    # 但它注册的优先级可能排在我们后面；用极小 priority 保证本钩子最后执行。
+    @filter.on_llm_request(priority=-1000002)
+    async def capture_injected_memories(self, event: AstrMessageEvent, req) -> None:
+        """把这一轮最终注入的记忆抓下来（面板「最近一轮注入的记忆」）。"""
+        await self._capture_injected_memories(event, req)
+
     async def _capture_injected_memories(self, event: AstrMessageEvent, req) -> None:
         """记录最近一轮被注入的记忆块（LivingMemory 的 <RAG-…Memory> 等）。"""
         with contextlib.suppress(Exception):
@@ -514,7 +521,17 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
                 previous.get("signature") == list(signature)
                 and previous.get("blocks") == blocks
             ):
-                return
+                # 内容没变：不重复写盘，但最多 60 秒也要把时间戳刷新一次，
+                # 否则面板会一直显示很多轮之前的抓取时间。
+                last_at = str(previous.get("at") or "")
+                fresh = False
+                with contextlib.suppress(Exception):
+                    from datetime import datetime as _dt
+
+                    last_dt = _dt.fromisoformat(last_at)
+                    fresh = (timeutil.now(self.scheduler.tz) - last_dt).total_seconds() < 60
+                if fresh:
+                    return
             session["last_memories"] = {
                 "at": timeutil.now_iso(self.scheduler.tz),
                 "count": int(found.get("count") or 0),
@@ -545,8 +562,6 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
         """
         if not self.settings.enabled:
             return
-        # 先把她这轮拿到的记忆抓下来（面板「最近一轮注入的记忆」用），失败不影响主流程
-        await self._capture_injected_memories(event, req)
         parts: list[str] = []
 
         wake_extra = None
