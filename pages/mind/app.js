@@ -343,17 +343,37 @@
     }
   }
 
+  function pickLastMemories(data) {
+    // last_memories 挂在 sessions[] 里（每个会话各一份），取时间最新的那个
+    var best = null;
+    var list = (data && data.sessions) || [];
+    for (var i = 0; i < list.length; i++) {
+      var mem = (list[i] && list[i].last_memories) || {};
+      if (!mem.at) continue;
+      if (!best || String(mem.at) > String(best.at)) {
+        best = mem;
+        best.__umo = list[i].umo || "";
+      }
+    }
+    if (!best) {
+      var top = (data && data.last_memories) || {};
+      if (top.at) best = top;
+    }
+    return best || {};
+  }
+
   function renderMemories(data) {
     var box = document.getElementById("memories");
     if (!box) return;
-    var mem = (data && data.last_memories) || {};
+    var mem = pickLastMemories(data);
     var blocks = mem.blocks || [];
     if (!mem.at || !blocks.length) {
       box.innerHTML = '<div class="empty">还没有抓到记忆注入（最近一轮没有记忆，或没装记忆插件）。</div>';
       return;
     }
     var head =
-      '<div class="meta">时间：' + esc(mem.at) + "　条数：" + esc(String(mem.count || blocks.length)) +
+      '<div class="meta">' + (mem.__umo ? "会话：" + esc(mem.__umo) + "　" : "") +
+      "时间：" + esc(mem.at) + "　条数：" + esc(String(mem.count || blocks.length)) +
       "　字符：" + esc(String(mem.total_chars || "")) +
       (mem.sources && mem.sources.length ? "　来源位置：" + esc(mem.sources.join(" / ")) : "") +
       "</div>";

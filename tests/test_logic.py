@@ -1423,6 +1423,18 @@ class InjectedMemoryTests(unittest.TestCase):
         self.assertEqual(got["count"], 0)
         self.assertEqual(got["blocks"], [])
 
+    def test_render_reads_sessions_layer(self) -> None:
+        """last_memories 在 sessions[] 里；JS 不能只看顶层（2026-12-11 的坑）。"""
+        js = (PLUGIN_ROOT / "pages" / "mind" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("function pickLastMemories", js)
+        body = js.split("function pickLastMemories", 1)[1].split("function renderMemories", 1)[0]
+        self.assertIn("data.sessions", body)
+        self.assertIn("last_memories", body)
+        # renderMemories 必须走 pickLastMemories，而不是直接读 data.last_memories
+        render_body = js.split("function renderMemories", 1)[1][:400]
+        self.assertIn("pickLastMemories(data)", render_body)
+        self.assertNotIn("(data && data.last_memories) || {}", render_body)
+
     def test_panel_and_state_wired(self) -> None:
         html = (PLUGIN_ROOT / "pages" / "mind" / "index.html").read_text(encoding="utf-8")
         self.assertIn('id="fold-memories"', html)
