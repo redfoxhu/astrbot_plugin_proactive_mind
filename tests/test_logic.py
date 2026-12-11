@@ -1423,6 +1423,13 @@ class InjectedMemoryTests(unittest.TestCase):
         self.assertEqual(got["count"], 0)
         self.assertEqual(got["blocks"], [])
 
+    def test_render_skips_when_unchanged(self) -> None:
+        """20 秒整页刷新不许把记忆区的滚动位置拽回顶部：内容没变就跳过重绘。"""
+        js = (PLUGIN_ROOT / "pages" / "mind" / "app.js").read_text(encoding="utf-8")
+        body = js.split("function renderMemories", 1)[1].split("function renderTemp", 1)[0]
+        self.assertIn("box.dataset.signature", body)
+        self.assertIn("if (box.dataset.signature === signature) return;", body)
+
     def test_render_reads_sessions_layer(self) -> None:
         """last_memories 在 sessions[] 里；JS 不能只看顶层（2026-12-11 的坑）。"""
         js = (PLUGIN_ROOT / "pages" / "mind" / "app.js").read_text(encoding="utf-8")

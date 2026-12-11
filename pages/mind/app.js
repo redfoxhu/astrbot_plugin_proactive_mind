@@ -367,6 +367,13 @@
     if (!box) return;
     var mem = pickLastMemories(data);
     var blocks = mem.blocks || [];
+    // 内容没变就不重绘：20 秒一次的整页刷新会把 innerHTML 换掉，
+    // 导致用户正在往下翻的记忆区被拽回顶部。
+    var signature = blocks.length
+      ? [mem.at, mem.count, mem.total_chars, blocks.join("\u0001").length, (mem.sources || []).join(",")].join("|")
+      : "empty";
+    if (box.dataset.signature === signature) return;
+    box.dataset.signature = signature;
     if (!mem.at || !blocks.length) {
       box.innerHTML = '<div class="empty">还没有抓到记忆注入（最近一轮没有记忆，或没装记忆插件）。</div>';
       return;
