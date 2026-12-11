@@ -1383,6 +1383,49 @@ class MergeTopicDiffTests(unittest.TestCase):
         self.assertIn("话题合并：新增", src)
 
 
+class WakeRecordToLivingMemoryTests(unittest.TestCase):
+    """主动唤醒进 LivingMemory 会话库：只记助手正文（2026-12-11）。"""
+
+    def test_setting_defaults_on(self) -> None:
+        from core.settings import DEFAULTS, Settings
+
+        self.assertIn("record_to_livingmemory", DEFAULTS["wake"])
+        self.assertTrue(DEFAULTS["wake"]["record_to_livingmemory"])
+
+    def test_wake_event_gets_record_marker(self) -> None:
+        src = (PLUGIN_ROOT / "main.py").read_text(encoding="utf-8")
+        self.assertIn('extras["lm_record_wake"] = True', src)
+        self.assertIn("self.settings.record_to_livingmemory", src)
+
+    def test_patch_touches_both_targets(self) -> None:
+        from core import lm_patch
+
+        names = [edit["path"].as_posix() for edit in lm_patch.PATCHES["record-wake"]]
+        self.assertEqual(
+            names,
+            ["core/astrbot_compat.py", "core/managers/conversation_manager.py"],
+        )
+        # 补丁要能幂等：marker 与 old 片段都存在
+        for edit in lm_patch.PATCHES["record-wake"]:
+            self.assertTrue(edit["marker"])
+            self.assertTrue(edit["old"])
+            self.assertIn(edit["marker"], edit["new"])
+
+    def test_patch_blocks_only_user_side(self) -> None:
+        from core import lm_patch
+
+        conv = [e for e in lm_patch.PATCHES["record-wake"] if e["path"].name == "conversation_manager.py"][0]
+        self.assertIn('if role == "user":', conv["new"])
+        self.assertIn("跳过主动唤醒的用户侧文本", conv["new"])
+
+    def test_patch_skips_synthetic_when_marked(self) -> None:
+        from core import lm_patch
+
+        compat = [e for e in lm_patch.PATCHES["record-wake"] if e["path"].name == "astrbot_compat.py"][0]
+        self.assertIn("def wake_record_requested", compat["new"])
+        self.assertIn("return False", compat["new"])
+
+
 class InjectedMemoryTests(unittest.TestCase):
     """面板「最近一轮注入的记忆」：只抓记忆块，不抓平台流水（2026-12-11）。"""
 

@@ -47,7 +47,7 @@ from .core.tools import (
 )
 
 PLUGIN_NAME = "astrbot_plugin_proactive_mind"
-PLUGIN_VERSION = "0.8.3"
+PLUGIN_VERSION = "0.9.0"
 
 _BV_RE = links.BV_RE
 
@@ -148,16 +148,25 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
         在配置里显式打开 `mind.lm_patch_enabled`。备份写到本插件自己的
         plugin_data 目录，不在第三方目录留任何文件。
         """
-        if not getattr(self.settings, "lm_patch_enabled", False):
+        wanted: list[str] = []
+        if getattr(self.settings, "lm_patch_enabled", False):
+            wanted.append("relative-age")
+        if getattr(self.settings, "record_to_livingmemory", False):
+            wanted.append("record-wake")
+        if not wanted:
             return
         try:
             from .core.lm_patch import ensure_patched
 
-            result = ensure_patched(Path(__file__).resolve().parent.parent)
+            result = ensure_patched(Path(__file__).resolve().parent.parent, wanted)
             if result.get("changed"):
-                self.log.info(f"[proactive_mind] 已给 LivingMemory 记忆注入补上相对时间：{result.get('path')}")
-            elif not result.get("ok"):
-                self.log.debug(f"[proactive_mind] LivingMemory 补丁未生效：{result.get('reason')}")
+                self.log.info(
+                    f"[proactive_mind] 已给 LivingMemory 打补丁：{', '.join(result.get('changed_paths') or [])}"
+                )
+            for item in result.get("failed") or []:
+                self.log.debug(
+                    f"[proactive_mind] LivingMemory 补丁未生效（{item.get('path')}）：{item.get('reason')}"
+                )
         except Exception as exc:  # pragma: no cover - 不能影响插件加载
             self.log.warning(f"[proactive_mind] LivingMemory 补丁执行失败：{exc}")
 
@@ -1534,6 +1543,10 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
                     "wake_id": wake_id,
                 }
             }
+            # 允许这轮唤醒进 LivingMemory 的会话库（只记她的正文，不记唤醒提示词）。
+            # 需要配合 core/lm_patch.py 的 record-wake 补丁；没打补丁时这个 extra 无效。
+            if self.settings.record_to_livingmemory:
+                extras["lm_record_wake"] = True
             event = self._build_wake_event(umo, message_session, message, wake_id, extras)
         except Exception as exc:  # pragma: no cover
             self.log.error(f"[proactive_mind] 构造唤醒事件失败 {umo}/{kind}: {exc}")

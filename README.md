@@ -3,7 +3,7 @@
 让 AstrBot 的机器人**自己决定**要不要主动、什么时候再醒、醒了之后干什么、要不要说话。
 v0.5 起按 **对话 / 爱好 / 临时** 三类作业管理节奏，一轮决策只在**同一个上下文**里注入一次人格、一次流水。
 
-- 插件名：`astrbot_plugin_proactive_mind`　版本：`0.8.3`
+- 插件名：`astrbot_plugin_proactive_mind`　版本：`0.9.0`
 - 适配：AstrBot `>= 4.24.0, < 5`（4.29.4 实机验证）
 - 依赖：无第三方包
 
@@ -141,6 +141,12 @@ python -m compileall -q .
 ---
 
 ## 更新日志
+
+### 0.9.0
+
+- 主动唤醒进 LivingMemory 会话库（`wake.record_to_livingmemory`，默认开）：唤醒事件带 `lm_record_wake` 标记，配套 `core/lm_patch.py` 的 `record-wake` 补丁。
+- 补丁只放行**助手正文**：`is_synthetic_wakeup_event` 对带标记的事件返回 False（记忆反思不再跳过），`add_message_from_event` 对这类事件的 user 侧一律拒写——唤醒提示词不会被她自己当成"我说过的话"。
+- `lm_patch.py` 重构为多补丁（`relative-age` / `record-wake`），各自独立开关、幂等、带备份，`--name=` 可单打，`--revert` 可回滚。
 
 ### 0.8.3
 

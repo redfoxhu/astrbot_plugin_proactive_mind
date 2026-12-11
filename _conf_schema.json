@@ -223,6 +223,12 @@
           "max": 120,
           "step": 1
         }
+      },
+      "record_to_livingmemory": {
+        "type": "bool",
+        "description": "主动唤醒的回复写进 LivingMemory 会话库（只记她的正文，不记唤醒提示词）",
+        "default": true,
+        "hint": "需要本插件给 LivingMemory 打 record-wake 补丁；关掉则主动轮完全不入会话库"
       }
     }
   },

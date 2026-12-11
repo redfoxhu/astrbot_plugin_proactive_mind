@@ -61,6 +61,8 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         # 用户说话时是否取消临近的那次对话唤醒
         "cancel_on_user_message": True,
         "cancel_window_minutes": 0,
+        # 主动唤醒的回复要不要写进 LivingMemory 的 conversations.db（只记助手正文）
+        "record_to_livingmemory": True,
         "timezone": "",
     },
     "hobby": {
@@ -489,6 +491,11 @@ class Settings:
     def catch_up_delay_minutes(self) -> int:
         """补跑延迟（分钟）：过期作业在开启补跑时，延后这么久再跑；0=立即。"""
         return as_int(self.raw("wake", "catch_up_delay_minutes"), 0, 0, 60)
+
+    @property
+    def record_to_livingmemory(self) -> bool:
+        """主动唤醒的回复是否写入 LivingMemory 的会话库（只记助手正文，不记唤醒提示词）。"""
+        return as_bool(self.raw("wake", "record_to_livingmemory"), True)
 
     @property
     def cancel_on_user_message(self) -> bool:
