@@ -47,7 +47,7 @@ from .core.tools import (
 )
 
 PLUGIN_NAME = "astrbot_plugin_proactive_mind"
-PLUGIN_VERSION = "0.9.1"
+PLUGIN_VERSION = "0.10.0"
 
 _BV_RE = links.BV_RE
 
@@ -97,6 +97,17 @@ def _sync_watch_from_plan(jobs: dict[str, Any], intent: str) -> bool:
     return True
 
 
+_RESCUE_FLAG = "_pmind_rescued_empty_reply"
+
+
+def _message_chain(text: str) -> Any:
+    """把纯文本包成 MessageChain（空回复兜底用）。"""
+    from astrbot.api.message_components import Plain
+    from astrbot.core.message.message_event_result import MessageChain
+
+    return MessageChain([Plain(text)])
+
+
 def _is_wakeup_event(event: Any) -> bool:
     """事件是不是 AstrBot 的唤醒事件（我们自己的唤醒都走这个类）。"""
     return type(event).__name__ == "AgentWakeupEvent"
@@ -132,6 +143,7 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
         self._initialized = False
         self._init_lock = asyncio.Lock()
         self._last_state_save = 0.0
+        self._last_request: dict[str, Any] = {}
         self._wake_tool_registered = False
 
         self._register_page_routes()
@@ -492,6 +504,96 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
         self._cancel_upcoming_dialogue_wake(umo, session)
         await self._save_state()
 
+    # 有些 provider 会把整段回答写进 reasoning、正文返回空字符串（content=''）。
+    # 这时 AstrBot 不会重试，消息就静默丢了；这里用同一轮上下文再请求一次补上。
+    @filter.on_llm_response(priority=-1000003)
+    async def rescue_empty_reply(self, event: AstrMessageEvent, resp) -> None:
+        """检测到「正文为空且无工具调用」时，用同一轮上下文重试一次并补进回复。"""
+        with contextlib.suppress(Exception):
+            if not self.settings.empty_reply_rescue:
+                return
+            if getattr(resp, "is_chunk", False):
+                return
+            if str(getattr(resp, "role", "") or "") != "assistant":
+                return
+            if getattr(resp, "tools_call_name", None):
+                return
+            if (resp.completion_text or "").strip():
+                return
+            umo = str(getattr(event, "unified_msg_origin", "") or "")
+            if not umo or getattr(event, _RESCUE_FLAG, False):
+                return
+            req = self._last_request.get(umo)
+            if req is None:
+                self.log.debug("[proactive_mind] 空回复但没留下请求，无法兜底")
+                return
+            setattr(event, _RESCUE_FLAG, True)
+            reason = (
+                f"finish_reason=stop/reasoning={len(str(getattr(resp, 'reasoning_content', '') or ''))}字"
+            )
+            self.log.info(f"[proactive_mind] 检测到空回复（{reason}），用同一轮上下文重试：{umo}")
+            text = await self._retry_empty_reply(umo, req)
+            if not text:
+                self.log.warning(f"[proactive_mind] 空回复兜底失败：重试仍为空（{umo}）")
+                return
+            resp.result_chain = _message_chain(text)
+            self.log.info(
+                f"[proactive_mind] 空回复兜底成功：补上 {len(text)} 字（{umo}）"
+            )
+
+    async def _retry_empty_reply(self, umo: str, req) -> str:
+        """用同一轮 system_prompt/contexts 再请求一次，返回正文（失败返回空串）。"""
+        provider = await self._chat_provider_for(umo)
+        if provider is None:
+            return ""
+        attempts = max(1, int(self.settings.empty_reply_rescue_attempts))
+        timeout = float(self.settings.llm_timeout_seconds)
+        for attempt in range(attempts):
+            try:
+                resp = await asyncio.wait_for(
+                    provider.text_chat(
+                        prompt=getattr(req, "prompt", None),
+                        system_prompt=getattr(req, "system_prompt", "") or "",
+                        contexts=list(getattr(req, "contexts", None) or []),
+                        image_urls=list(getattr(req, "image_urls", None) or []),
+                    ),
+                    timeout=timeout,
+                )
+            except asyncio.TimeoutError:
+                self.log.warning(f"[proactive_mind] 空回复兜底第 {attempt + 1} 次超时")
+                continue
+            except Exception as exc:  # noqa: BLE001
+                self.log.warning(f"[proactive_mind] 空回复兜底第 {attempt + 1} 次失败：{exc}")
+                continue
+            text = str(getattr(resp, "completion_text", "") or "").strip()
+            if text:
+                return text
+        return ""
+
+    async def _chat_provider_for(self, umo: str):
+        """取这个会话当前用的聊天 Provider（优先当前会话的，而不是决策用的）。"""
+        with contextlib.suppress(Exception):
+            getter = getattr(self.context, "get_current_chat_provider_id", None)
+            if callable(getter):
+                current_id = await getter(umo)
+                manager = getattr(self.context, "provider_manager", None)
+                by_id = getattr(manager, "get_provider_by_id", None) if manager else None
+                if current_id and callable(by_id):
+                    provider = await by_id(current_id)
+                    if provider is not None:
+                        return provider
+        for name in ("get_using_provider_async", "get_using_provider"):
+            getter = getattr(self.context, name, None)
+            if not callable(getter):
+                continue
+            with contextlib.suppress(Exception):
+                provider = getter(umo)
+                if asyncio.iscoroutine(provider):
+                    provider = await provider
+                if provider is not None:
+                    return provider
+        return None
+
     # 记忆注入由 LivingMemory 在 OnLLMRequestEvent 里追加到 extra_user_content_parts，
     # 但它注册的优先级可能排在我们后面；用极小 priority 保证本钩子最后执行。
     @filter.on_llm_request(priority=-1000002)
@@ -503,6 +605,9 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
         """记录最近一轮被注入的记忆块（LivingMemory 的 <RAG-…Memory> 等）。"""
         with contextlib.suppress(Exception):
             umo = str(getattr(event, "unified_msg_origin", "") or "")
+            if umo and req is not None:
+                # 空回复兜底要用：留存这轮的请求（每会话只留最后一份）
+                self._last_request[umo] = req
             if not umo or not self.is_served(umo):
                 return
             if not await self.ensure_initialized():

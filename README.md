@@ -3,7 +3,7 @@
 让 AstrBot 的机器人**自己决定**要不要主动、什么时候再醒、醒了之后干什么、要不要说话。
 v0.5 起按 **对话 / 爱好 / 临时** 三类作业管理节奏，一轮决策只在**同一个上下文**里注入一次人格、一次流水。
 
-- 插件名：`astrbot_plugin_proactive_mind`　版本：`0.9.1`
+- 插件名：`astrbot_plugin_proactive_mind`　版本：`0.10.0`
 - 适配：AstrBot `>= 4.24.0, < 5`（4.29.4 实机验证）
 - 依赖：无第三方包
 
@@ -141,6 +141,10 @@ python -m compileall -q .
 ---
 
 ## 更新日志
+
+### 0.10.0
+
+- 空回复兜底（`mind.empty_reply_rescue`，默认开）：provider 把整段回答写进 `reasoning_content`、正文返回 `content=''` 且无工具调用时，用同一轮 `system_prompt`/`contexts`/`image_urls` 自动重试（`empty_reply_rescue_attempts`，默认 2 次），拿到正文后回填 `result_chain` 正常投递，并打日志。每轮只兜底一次。
 
 ### 0.9.1
 

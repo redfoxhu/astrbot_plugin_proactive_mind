@@ -159,6 +159,9 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         ),
         "decision_provider_id": "",
         "llm_timeout_seconds": 90,
+        # provider 返回空正文（全花在 reasoning）时，用同一轮上下文再请求一次
+        "empty_reply_rescue": True,
+        "empty_reply_rescue_attempts": 2,
         "max_tool_calls": 3,
         "single_request": False,
         "catalog_max_entries": 24,
@@ -491,6 +494,16 @@ class Settings:
     def catch_up_delay_minutes(self) -> int:
         """补跑延迟（分钟）：过期作业在开启补跑时，延后这么久再跑；0=立即。"""
         return as_int(self.raw("wake", "catch_up_delay_minutes"), 0, 0, 60)
+
+    @property
+    def empty_reply_rescue(self) -> bool:
+        """正文为空且无工具调用时，是否自动重试一次（默认开）。"""
+        return as_bool(self.raw("mind", "empty_reply_rescue"), True)
+
+    @property
+    def empty_reply_rescue_attempts(self) -> int:
+        """空回复兜底的请求次数（1-3）。"""
+        return as_int(self.raw("mind", "empty_reply_rescue_attempts"), 2, 1, 3)
 
     @property
     def record_to_livingmemory(self) -> bool:

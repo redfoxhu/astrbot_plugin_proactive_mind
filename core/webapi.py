@@ -57,6 +57,8 @@ CONFIG_PATCH_WHITELIST = {
     "mind.wake_prompt",
     "mind.sd_tool_description",
     "mind.topic_merge_similarity",
+    "mind.empty_reply_rescue",
+    "mind.empty_reply_rescue_attempts",
     "hobby.inbox_enabled",
     "mind.sd_self_hint_enabled",
     "mind.sd_self_markers",

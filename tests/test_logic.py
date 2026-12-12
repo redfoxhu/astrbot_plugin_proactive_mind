@@ -1383,6 +1383,45 @@ class MergeTopicDiffTests(unittest.TestCase):
         self.assertIn("话题合并：新增", src)
 
 
+class EmptyReplyRescueTests(unittest.TestCase):
+    """provider 返回空正文（全进 reasoning）时的兜底（2026-12-12）。"""
+
+    def test_defaults(self) -> None:
+        from core.settings import DEFAULTS
+
+        self.assertIn("empty_reply_rescue", DEFAULTS["mind"])
+        self.assertTrue(DEFAULTS["mind"]["empty_reply_rescue"])
+        self.assertEqual(DEFAULTS["mind"]["empty_reply_rescue_attempts"], 2)
+
+    def test_hook_registered_last(self) -> None:
+        src = (PLUGIN_ROOT / "main.py").read_text(encoding="utf-8")
+        self.assertIn("@filter.on_llm_response(priority=-1000003)", src)
+        self.assertIn("async def rescue_empty_reply", src)
+        # 每轮只兜底一次
+        self.assertIn("_pmind_rescued_empty_reply", src)
+
+    def test_guards(self) -> None:
+        src = (PLUGIN_ROOT / "main.py").read_text(encoding="utf-8")
+        body = src.split("async def rescue_empty_reply", 1)[1].split("async def _retry_empty_reply", 1)[0]
+        for needle in ("is_chunk", "tools_call_name", "completion_text", "empty_reply_rescue"):
+            self.assertIn(needle, body)
+
+    def test_retry_reuses_request(self) -> None:
+        src = (PLUGIN_ROOT / "main.py").read_text(encoding="utf-8")
+        body = src.split("async def _retry_empty_reply", 1)[1].split("async def _chat_provider_for", 1)[0]
+        for needle in ("system_prompt", "contexts", "image_urls", "text_chat", "llm_timeout_seconds"):
+            self.assertIn(needle, body)
+        # 请求要留存
+        self.assertIn("self._last_request[umo] = req", src)
+
+    def test_chain_restored(self) -> None:
+        src = (PLUGIN_ROOT / "main.py").read_text(encoding="utf-8")
+        self.assertIn("resp.result_chain = _message_chain(text)", src)
+        helper = src.split("def _message_chain", 1)[1][:400]
+        self.assertIn("MessageChain", helper)
+        self.assertIn("Plain", helper)
+
+
 class WakeRecordToLivingMemoryTests(unittest.TestCase):
     """主动唤醒进 LivingMemory 会话库：只记助手正文（2026-12-11）。"""
 

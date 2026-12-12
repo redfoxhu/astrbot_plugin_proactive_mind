@@ -645,6 +645,16 @@
         "hint": "爱好轮把「下次要做的事」并进对话话题时，分句判重：相似度≥此值就丢掉、只保留不一样的部分。0.4 很激进，1.0 = 只去完全相同的句子。",
         "type": "float",
         "default": 0.7
+      },
+      "empty_reply_rescue": {
+        "type": "bool",
+        "description": "空回复兜底：模型正文为空（全写进思考）时，用同一轮上下文自动重试",
+        "default": true
+      },
+      "empty_reply_rescue_attempts": {
+        "type": "int",
+        "description": "空回复兜底的重试次数（1-3）",
+        "default": 2
       }
     }
   },
