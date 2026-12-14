@@ -655,6 +655,16 @@
         "type": "int",
         "description": "空回复兜底的重试次数（1-3）",
         "default": 2
+      },
+      "merge_hobby_topic_into_dialogue": {
+        "type": "bool",
+        "description": "把爱好轮的标记并进对话：开=分句去重合并、时间只许提前；关=爱好轮标记直接覆盖对话话题与下次时间",
+        "default": true
+      },
+      "merge_hobby_time_into_dialogue": {
+        "type": "bool",
+        "description": "（合并开启时生效）是否允许爱好轮的标记时间提前对话时间",
+        "default": true
       }
     }
   },

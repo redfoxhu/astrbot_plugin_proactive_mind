@@ -162,6 +162,7 @@
     setValue("cfg-temp-max", s.temp_max_jobs);
     setValue("cfg-single", String(!!s.single_request));
     setValue("cfg-mem-mode", s.memory_mode || "tool");
+    setValue("cfg-hobby-merge", String(!!s.merge_hobby_topic_into_dialogue));
   }
 
   function sourceBadge(from) {
@@ -1037,6 +1038,7 @@
         "temp.max_jobs": document.getElementById("cfg-temp-max").value,
         "mind.single_request": document.getElementById("cfg-single").value,
         "memory.mode": document.getElementById("cfg-mem-mode").value,
+        "mind.merge_hobby_topic_into_dialogue": document.getElementById("cfg-hobby-merge").value,
       };
       apiPost("config/patch", { patch: patch })
         .then(function () {

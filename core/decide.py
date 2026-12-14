@@ -811,32 +811,61 @@ class DecisionEngine:
         umo: str = "",
         session: dict | None = None,
     ) -> str:
-        """把爱好轮"下次要做的事"并进对话节奏；时间取两者更早的（永不推迟对话）。"""
+        """把爱好轮标记并进对话节奏。
+
+        ``mind.merge_hobby_topic_into_dialogue`` 开关：
+        * 开（默认）——当前逻辑：话题分句去重合并，时间只许提前、不许推后；
+        * 关——完全不合并：爱好轮的标记直接覆盖对话话题与下次时间（含更晚的时间）。
+        """
         dialogue = jobs["dialogue"]
         text = str(marker_topic or "").strip()
+        merging = bool(self.settings.merge_hobby_topic_into_dialogue)
+
         if text:
-            current = str(dialogue.get("topic") or "").strip()
-            merged, added, dropped = merge_topic_diff(
-                current, text, threshold=float(self.settings.topic_merge_similarity)
-            )
-            # 只有真的并进了新内容，才把话题算成「爱好轮合并」；
-            # 全是重复时话题实际没变，来源要保留原来那个（否则面板会谎报来源）。
-            if added or not current:
-                dialogue["topic"] = merged[:120]
+            if merging:
+                current = str(dialogue.get("topic") or "").strip()
+                merged, added, dropped = merge_topic_diff(
+                    current, text, threshold=float(self.settings.topic_merge_similarity)
+                )
+                # 只有真的并进了新内容，才把话题算成「爱好轮合并」；
+                # 全是重复时话题实际没变，来源要保留原来那个（否则面板会谎报来源）。
+                if added or not current:
+                    dialogue["topic"] = merged[:120]
+                    dialogue["topic_at"] = timeutil.iso(now)
+                    dialogue["topic_from"] = "hobby_marker"
+                self.log.info(
+                    f"[proactive_mind] 话题合并：新增 {len(added)} 句 / 去重 {len(dropped)} 句"
+                    f"（阈值 {self.settings.topic_merge_similarity}，来源保留="
+                    f"{'否' if added or not current else '是'}）→ {merged[:80]}"
+                )
+            else:
+                # 关闭合并：爱好轮标记直接顶掉对话轮原来的话题
+                dialogue["topic"] = text[:120]
                 dialogue["topic_at"] = timeutil.iso(now)
                 dialogue["topic_from"] = "hobby_marker"
-            self.log.info(
-                f"[proactive_mind] 话题合并：新增 {len(added)} 句 / 去重 {len(dropped)} 句"
-                f"（阈值 {self.settings.topic_merge_similarity}，来源保留="
-                f"{'否' if added or not current else '是'}）→ {merged[:80]}"
-            )
+                self.log.info(f"[proactive_mind] 话题覆盖（已关闭合并）：直接用爱好轮标记 → {text[:80]}")
 
-        # B 方案：对话时间只许提前，不许推后
-        if hobby_when is not None and self.settings.merge_hobby_time_into_dialogue:
-            current_dt = timeutil.from_iso(dialogue.get("next_at"))
-            candidate = hobby_when
-            if candidate is not None and candidate > now:
-                if current_dt is None or candidate < current_dt:
+        if hobby_when is not None:
+            if not merging:
+                # 关闭合并：时间也完全按爱好轮标记走（不再限定只许提前）
+                if hobby_when > now:
+                    try:
+                        actual = self.scheduler.set_wake(umo, hobby_when, kind=jobs_mod.KIND_DIALOGUE)
+                    except Exception as exc:  # pragma: no cover
+                        self.log.warning(f"[proactive_mind] 对话时间覆盖失败 {umo}: {exc}")
+                    else:
+                        dialogue["next_at"] = timeutil.iso(actual)
+                        dialogue["time_from"] = "hobby_marker"
+                        if session is not None:
+                            session["next_wake_at"] = timeutil.iso(actual)
+                        self.log.info(
+                            f"[proactive_mind] 时间覆盖（已关闭合并）：{timeutil.iso(actual)}"
+                        )
+            elif self.settings.merge_hobby_time_into_dialogue:
+                # B 方案：对话时间只许提前，不许推后
+                current_dt = timeutil.from_iso(dialogue.get("next_at"))
+                candidate = hobby_when
+                if candidate > now and (current_dt is None or candidate < current_dt):
                     try:
                         actual = self.scheduler.set_wake(umo, candidate, kind=jobs_mod.KIND_DIALOGUE)
                     except Exception as exc:  # pragma: no cover

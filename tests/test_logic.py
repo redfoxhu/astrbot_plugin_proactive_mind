@@ -1383,6 +1383,88 @@ class MergeTopicDiffTests(unittest.TestCase):
         self.assertIn("话题合并：新增", src)
 
 
+class HobbyMergeToggleTests(unittest.TestCase):
+    """爱好轮标记并进对话的开关（2026-12-14）。"""
+
+    def _run(self, *, merging: bool, topic: str, when_iso: str, current_topic: str, current_next: str):
+        from types import SimpleNamespace
+        from datetime import datetime, timedelta, timezone
+
+        from core import decide as decide_mod
+        from core import jobs as jobs_mod
+        from core import timeutil
+
+        calls = []
+
+        class _Scheduler:
+            def set_wake(self, umo, when, kind=None):
+                calls.append((umo, when, kind))
+                return when
+
+        settings = SimpleNamespace(
+            merge_hobby_topic_into_dialogue=merging,
+            merge_hobby_time_into_dialogue=True,
+            topic_merge_similarity=0.7,
+        )
+        log = SimpleNamespace(info=lambda *a, **k: None, warning=lambda *a, **k: None)
+        engine = SimpleNamespace(settings=settings, scheduler=_Scheduler(), log=log)
+
+        now = datetime(2026, 12, 14, 22, 0, tzinfo=timezone(timedelta(hours=8)))
+        when = datetime.fromisoformat(when_iso)
+        jobs = jobs_mod.ensure_jobs({})
+        jobs["dialogue"]["topic"] = current_topic
+        jobs["dialogue"]["next_at"] = current_next
+        session = {}
+        out = decide_mod.DecisionEngine._merge_dialogue_topic(
+            engine, jobs, topic, now, hobby_when=when, umo="u", session=session
+        )
+        return out, jobs, calls, session
+
+    def test_off_replaces_topic_and_time(self) -> None:
+        out, jobs, calls, session = self._run(
+            merging=False, topic="新的爱好任务", when_iso="2026-12-14T23:30:00+08:00",
+            current_topic="旧的对话话题", current_next="2026-12-14T22:30:00+08:00",
+        )
+        self.assertEqual(out, "新的爱好任务")
+        self.assertEqual(jobs["dialogue"]["topic"], "新的爱好任务")
+        self.assertEqual(jobs["dialogue"]["topic_from"], "hobby_marker")
+        # 时间被完全覆盖（即使更晚）
+        self.assertEqual(jobs["dialogue"]["next_at"], "2026-12-14T23:30:00+08:00")
+        self.assertEqual(jobs["dialogue"]["time_from"], "hobby_marker")
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(session.get("next_wake_at"), "2026-12-14T23:30:00+08:00")
+
+    def test_on_keeps_merge_and_earlier_only(self) -> None:
+        out, jobs, calls, _ = self._run(
+            merging=True, topic="全新爱好任务", when_iso="2026-12-14T23:30:00+08:00",
+            current_topic="旧的对话话题", current_next="2026-12-14T22:30:00+08:00",
+        )
+        # 合并：旧话题还在
+        self.assertIn("旧的对话话题", out)
+        self.assertIn("全新爱好任务", out)
+        # 时间只许提前：更晚的不生效
+        self.assertEqual(jobs["dialogue"]["next_at"], "2026-12-14T22:30:00+08:00")
+        self.assertEqual(calls, [])
+
+    def test_on_earlier_time_applies(self) -> None:
+        out, jobs, calls, _ = self._run(
+            merging=True, topic="全新爱好任务", when_iso="2026-12-14T22:10:00+08:00",
+            current_topic="旧的对话话题", current_next="2026-12-14T22:30:00+08:00",
+        )
+        self.assertEqual(jobs["dialogue"]["next_at"], "2026-12-14T22:10:00+08:00")
+        self.assertEqual(len(calls), 1)
+
+    def test_panel_and_schema_wired(self) -> None:
+        html = (PLUGIN_ROOT / "pages" / "mind" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('id="cfg-hobby-merge"', html)
+        js = (PLUGIN_ROOT / "pages" / "mind" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("mind.merge_hobby_topic_into_dialogue", js)
+        api = (PLUGIN_ROOT / "core" / "webapi.py").read_text(encoding="utf-8")
+        self.assertIn('"mind.merge_hobby_topic_into_dialogue"', api)
+        schema = json.loads((PLUGIN_ROOT / "_conf_schema.json").read_text(encoding="utf-8-sig"))
+        self.assertIn("merge_hobby_topic_into_dialogue", schema["mind"]["items"])
+
+
 class EmptyReplyRescueTests(unittest.TestCase):
     """provider 返回空正文（全进 reasoning）时的兜底（2026-12-12）。"""
 
