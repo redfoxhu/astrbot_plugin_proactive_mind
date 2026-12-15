@@ -1383,6 +1383,32 @@ class MergeTopicDiffTests(unittest.TestCase):
         self.assertIn("话题合并：新增", src)
 
 
+class SdLookGatingTests(unittest.TestCase):
+    """关闭「看自己生成的图」后，sd_look 不该暴露（2026-12-15）。"""
+
+    def test_tool_not_registered_when_disabled(self) -> None:
+        src = (PLUGIN_ROOT / "core" / "sd_tools.py").read_text(encoding="utf-8")
+        body = src.split("def build_sd_tools", 1)[1]
+        self.assertIn("if _self_check_enabled(plugin):", body)
+        self.assertIn("tools.append(SdLookTool(plugin=plugin))", body)
+
+    def test_catalog_skips_sd_look_when_disabled(self) -> None:
+        src = (PLUGIN_ROOT / "core" / "toolbox.py").read_text(encoding="utf-8")
+        self.assertIn('if name == "sd_look" and not getattr(settings, "sd_self_check", True):', src)
+
+    def test_disabled_message_does_not_mention_sd_look(self) -> None:
+        src = (PLUGIN_ROOT / "core" / "sd_tools.py").read_text(encoding="utf-8")
+        self.assertIn("（自检已关闭：只看得到文件路径，看不到画面内容）", src)
+        self.assertNotIn("需要自己用 sd_look 看", src)
+
+    def test_request_level_sync(self) -> None:
+        src = (PLUGIN_ROOT / "main.py").read_text(encoding="utf-8")
+        self.assertIn("self._sync_sd_look_tool(req)", src)
+        body = src.split("def _sync_sd_look_tool", 1)[1].split("async def _capture_injected_memories", 1)[0]
+        for needle in ("!= \"sd_look\"", "sd_look", "dataclasses.replace", "SdLookTool"):
+            self.assertIn(needle, body)
+
+
 class HobbyMergeToggleTests(unittest.TestCase):
     """爱好轮标记并进对话的开关（2026-12-14）。"""
 

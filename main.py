@@ -47,7 +47,7 @@ from .core.tools import (
 )
 
 PLUGIN_NAME = "astrbot_plugin_proactive_mind"
-PLUGIN_VERSION = "0.11.0"
+PLUGIN_VERSION = "0.11.1"
 
 _BV_RE = links.BV_RE
 
@@ -402,9 +402,11 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
         try:
             from .core.sd_tools import build_sd_tools
 
-            for tool in build_sd_tools(self):
+            sd_tools = build_sd_tools(self)
+            for tool in sd_tools:
                 self.context.add_llm_tools(tool)
-            self.log.info("[proactive_mind] 已暴露生图工具: sd_check, sd_models, sd_generate")
+            names = [str(getattr(t, "name", "") or "") for t in sd_tools]
+            self.log.info(f"[proactive_mind] 已暴露生图工具: {', '.join(n for n in names if n)}")
         except Exception as exc:  # pragma: no cover
             self.log.warning(f"[proactive_mind] 注册生图工具失败：{exc}")
 
@@ -599,7 +601,39 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
     @filter.on_llm_request(priority=-1000002)
     async def capture_injected_memories(self, event: AstrMessageEvent, req) -> None:
         """把这一轮最终注入的记忆抓下来（面板「最近一轮注入的记忆」）。"""
+        with contextlib.suppress(Exception):
+            self._sync_sd_look_tool(req)
         await self._capture_injected_memories(event, req)
+
+    def _sync_sd_look_tool(self, req) -> None:
+        """按 mind.sd_self_check 在当前请求的 ToolSet 里增删 sd_look（改开关不必重载）。
+
+        用 ``dataclasses.replace`` 换一份 ToolSet，避免动到全局注册表影响别的会话。
+        """
+        func_tool = getattr(req, "func_tool", None)
+        if func_tool is None:
+            return
+        tools = list(getattr(func_tool, "tools", None) or [])
+        has = any(str(getattr(t, "name", "") or "") == "sd_look" for t in tools)
+        enabled = bool(self.settings.sd_self_check)
+        new_tools = None
+        if not enabled and has:
+            new_tools = [t for t in tools if str(getattr(t, "name", "") or "") != "sd_look"]
+            self.log.info("[proactive_mind] 自检已关闭：本轮请求移除 sd_look 工具")
+        elif enabled and not has:
+            with contextlib.suppress(Exception):
+                from .core.sd_tools import SdLookTool
+
+                new_tools = tools + [SdLookTool(plugin=self)]
+                self.log.info("[proactive_mind] 自检已开启：本轮请求补回 sd_look 工具")
+        if new_tools is None:
+            return
+        import dataclasses
+
+        try:
+            req.func_tool = dataclasses.replace(func_tool, tools=new_tools)
+        except Exception:
+            func_tool.tools = new_tools
 
     async def _capture_injected_memories(self, event: AstrMessageEvent, req) -> None:
         """记录最近一轮被注入的记忆块（LivingMemory 的 <RAG-…Memory> 等）。"""

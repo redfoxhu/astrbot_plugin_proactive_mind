@@ -329,7 +329,7 @@ class SdGenerateTool(FunctionTool[AstrAgentContext]):
         if _self_check_enabled(self.plugin):
             look = await _describe_image(self.plugin, target)
         else:
-            look = "（自检已关闭：只看得到文件路径，画面内容需要自己用 sd_look 看）"
+            look = "（自检已关闭：只看得到文件路径，看不到画面内容）"
         head = (
             f"出图完成（{time.time() - started:.0f}s，seed={info.get('seed')}）：{target}"
             + ("（已直接发给主人）" if sent else "（发送失败，只拿到文件路径）")

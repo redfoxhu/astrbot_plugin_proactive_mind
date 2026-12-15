@@ -553,7 +553,7 @@
       },
       "sd_self_check": {
         "description": "允许她用视觉看自己生成的图（关闭则连 sd_look 一起禁用）",
-        "hint": "开启：sd_generate 出图后自动回读一段【画面自检】，并暴露 sd_look 工具。关闭：出图只给文件路径，sd_look 工具也不注册（省识图 token）。改完需重载插件。",
+        "hint": "开启：sd_generate 出图后自动回读一段【画面自检】，并暴露 sd_look 工具。关闭：出图只给文件路径，sd_look 工具不暴露（请求时即移除，无需重载；省识图 token）。",
         "type": "bool",
         "default": true
       },

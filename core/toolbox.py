@@ -322,6 +322,9 @@ def build_catalog(
         # pmind_wake / pmind_schedule 是给主 Agent 用的排程工具，不该出现在主动心智自己的工具表里
         if name in {"pmind_wake", "pmind_schedule"}:
             continue
+        # 关闭「看自己生成的图」后，sd_look 也不进工具目录（省 schema 与误调用）
+        if name == "sd_look" and not getattr(settings, "sd_self_check", True):
+            continue
         if not name or not bool(getattr(tool, "active", True)):
             continue
         # 黑名单永远生效
