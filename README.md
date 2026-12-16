@@ -3,7 +3,7 @@
 让 AstrBot 的机器人**自己决定**要不要主动、什么时候再醒、醒了之后干什么、要不要说话。
 v0.5 起按 **对话 / 爱好 / 临时** 三类作业管理节奏，一轮决策只在**同一个上下文**里注入一次人格、一次流水。
 
-- 插件名：`astrbot_plugin_proactive_mind`　版本：`0.12.8`
+- 插件名：`astrbot_plugin_proactive_mind`　版本：`0.12.9`
 - 适配：AstrBot `>= 4.24.0, < 5`（4.29.4 实机验证）
 - 依赖：无第三方包
 
@@ -141,6 +141,10 @@ python -m compileall -q .
 ---
 
 ## 更新日志
+
+### 0.12.9
+
+- 投喂区 TSV 解析：role=user 的消息用尾部 timestamp（epoch 秒）自动合成 `<system_reminder>Current datetime: YYYY-MM-DD HH:MM (CST), Weekday: …</system_reminder>`，与平台流水一致；已有 reminder 的不重复加，assistant 消息不加。
 
 ### 0.12.8
 

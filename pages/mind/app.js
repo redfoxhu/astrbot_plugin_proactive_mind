@@ -950,6 +950,11 @@
         var body = recText.slice(head[0].length, tail.index);
         var role = normalizeFlowRole(head[3]) || (head[3] === "system" ? "" : "user");
         if (!role) continue;
+        if (role === "user" && !/<system_reminder>/.test(body)) {
+          // 用尾部 timestamp（epoch 秒）合成平台那条时间提醒
+          var reminder = flowReminderFromTs(tail[5]);
+          if (reminder) body = body.replace(/\s+$/, "") + reminder;
+        }
         if (String(body).trim()) outTsv.push({ role: role, text: body });
       }
       if (outTsv.length) return outTsv;
@@ -1001,6 +1006,24 @@
       }
     });
     return out.filter(function (m) { return String(m.text || "").trim(); });
+  }
+
+  function flowReminderFromTs(ts) {
+    var seconds = Number(ts);
+    if (!isFinite(seconds) || seconds <= 0) return "";
+    // 固定按 Asia/Shanghai（UTC+8，无夏令时）格式化，与平台注入的格式一致
+    var d = new Date(seconds * 1000 + 8 * 3600 * 1000);
+    var y = d.getUTCFullYear();
+    var mo = pad(d.getUTCMonth() + 1);
+    var da = pad(d.getUTCDate());
+    var hh = pad(d.getUTCHours());
+    var mi = pad(d.getUTCMinutes());
+    var week = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][d.getUTCDay()];
+    return (
+      "<system_reminder>Current datetime: " +
+      y + "-" + mo + "-" + da + " " + hh + ":" + mi +
+      " (CST), Weekday: " + week + "</system_reminder>"
+    );
   }
 
   function normFlowText(value) {

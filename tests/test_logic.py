@@ -1530,6 +1530,17 @@ class PlatformFlowPanelTests(unittest.TestCase):
         body = js.split("function flowInsertAt", 1)[1].split("function bindPlatformFlow", 1)[0]
         self.assertIn("renderPlatformFlow();", body)
 
+
+    def test_tsv_user_gets_system_reminder(self) -> None:
+        """TSV 解析出的 user 消息要用尾部 timestamp 合成 <system_reminder>。"""
+        js = (PLUGIN_ROOT / "pages" / "mind" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("function flowReminderFromTs", js)
+        self.assertIn("Current datetime: ", js)
+        self.assertIn("(CST), Weekday: ", js)
+        body = js.split("conversations.db messages 的 TSV 导出", 1)[1].split("// 2) conversations.db", 1)[0]
+        self.assertIn('role === "user"', body)
+        self.assertIn("flowReminderFromTs(tail[5])", body)
+
 class SdLookGatingTests(unittest.TestCase):
     """关闭「看自己生成的图」后，sd_look 不该暴露（2026-12-15）。"""
 
