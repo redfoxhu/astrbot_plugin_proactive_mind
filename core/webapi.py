@@ -214,6 +214,141 @@ class PageApi:
             return fail(f"读取工具失败: {exc}")
 
     # ------------------------------------------------------------------
+    # 平台流水（只读/可写）——面板「最近决策轨迹」用
+    # ------------------------------------------------------------------
+    def _platform_default_umo(self) -> str:
+        store = getattr(self.plugin, "store", None)
+        try:
+            sessions = list((store.all_sessions() or {}).keys()) if store is not None else []
+        except Exception:
+            sessions = []
+        if not sessions:
+            return ""
+        served = list(getattr(self.plugin.settings, "serve_sessions", []) or [])
+        for umo in sessions:
+            if umo in served:
+                return umo
+        return sessions[0]
+
+    def _conv_manager(self):
+        return getattr(getattr(self.plugin, "context", None), "conversation_manager", None)
+
+    @staticmethod
+    def _message_text(content: Any) -> str:
+        if isinstance(content, str):
+            return content
+        if isinstance(content, list):
+            parts: list[str] = []
+            for piece in content:
+                if isinstance(piece, str):
+                    parts.append(piece)
+                    continue
+                if not isinstance(piece, dict):
+                    continue
+                kind = str(piece.get("type") or "")
+                if kind in ("text", "input_text", "plain", "output_text"):
+                    parts.append(str(piece.get("text") or ""))
+                elif kind in ("image", "image_url", "input_image"):
+                    parts.append("[图片]")
+                elif kind == "think":
+                    continue
+                else:
+                    text = piece.get("text")
+                    if text:
+                        parts.append(str(text))
+            return "".join(parts)
+        if content is None:
+            return ""
+        return str(content)
+
+    async def get_platform_flow(self) -> dict[str, Any]:
+        """读当前会话的平台流水（AstrBot 当前对话的 OpenAI 格式消息）。"""
+        try:
+            params = await _read_payload()
+            umo = str(params.get("umo") or "").strip() or self._platform_default_umo()
+            if not umo:
+                return fail("没有可用会话")
+            mgr = self._conv_manager()
+            if mgr is None:
+                return fail("平台没有 conversation_manager")
+            cid = await mgr.get_curr_conversation_id(umo)
+            if not cid:
+                return ok({"umo": umo, "cid": None, "title": None, "items": [], "count": 0})
+            conv = await mgr.get_conversation(unified_msg_origin=umo, conversation_id=cid)
+            if conv is None:
+                return ok({"umo": umo, "cid": cid, "title": None, "items": [], "count": 0})
+            history = conv.history
+            if isinstance(history, str):
+                try:
+                    history = json.loads(history or "[]")
+                except Exception:
+                    history = []
+            items: list[dict[str, str]] = []
+            for message in history or []:
+                if not isinstance(message, dict):
+                    continue
+                role = str(message.get("role") or "user")
+                if role in ("system",):
+                    continue
+                items.append({"role": role, "text": self._message_text(message.get("content"))})
+            return ok(
+                {
+                    "umo": umo,
+                    "cid": cid,
+                    "title": getattr(conv, "title", None),
+                    "items": items,
+                    "count": len(items),
+                }
+            )
+        except Exception as exc:  # noqa: BLE001
+            self.log.error(f"[proactive_mind] 读取平台流水失败: {exc}", exc_info=True)
+            return fail(f"读取平台流水失败: {exc}")
+
+    async def post_platform_flow_save(self) -> dict[str, Any]:
+        """用面板发来的消息整体替换当前会话的平台流水。"""
+        try:
+            params = await _read_payload()
+            umo = str(params.get("umo") or "").strip() or self._platform_default_umo()
+            if not umo:
+                return fail("没有可用会话")
+            raw_items = params.get("messages")
+            if not isinstance(raw_items, list):
+                return fail("messages 必须是数组")
+            mgr = self._conv_manager()
+            if mgr is None:
+                return fail("平台没有 conversation_manager")
+            cid = str(params.get("cid") or "").strip() or (await mgr.get_curr_conversation_id(umo))
+            if not cid:
+                return fail("当前会话没有对话 id")
+            conv = await mgr.get_conversation(unified_msg_origin=umo, conversation_id=cid)
+            if conv is None:
+                return fail("对话不存在")
+            history: list[dict[str, Any]] = []
+            for item in raw_items:
+                if not isinstance(item, dict):
+                    continue
+                role = str(item.get("role") or "user").strip() or "user"
+                if role not in ("user", "assistant", "tool"):
+                    continue
+                text = str(item.get("text") if item.get("text") is not None else (item.get("content") or ""))
+                if not text.strip():
+                    continue
+                history.append({"role": role, "content": [{"type": "text", "text": text}]})
+            writer = await mgr.create_event_writer(
+                unified_msg_origin=umo,
+                conversation_id=cid,
+                expected_revision=getattr(conv, "revision", None),
+            )
+            await writer.save_history(history, origin="user")
+            self.log.info(
+                f"[proactive_mind] 面板已改写平台流水：{umo} / {cid}，{len(history)} 条"
+            )
+            return ok({"umo": umo, "cid": cid, "count": len(history)})
+        except Exception as exc:  # noqa: BLE001
+            self.log.error(f"[proactive_mind] 保存平台流水失败: {exc}", exc_info=True)
+            return fail(f"保存平台流水失败: {exc}")
+
+    # ------------------------------------------------------------------
     # 写入
     # ------------------------------------------------------------------
     async def post_dialogue_set(self) -> dict[str, Any]:
@@ -884,6 +1019,8 @@ class PageApi:
 ROUTES: tuple[tuple[str, str, list[str], str], ...] = (
     ("state", "get_state", ["GET"], "proactive-mind state"),
     ("traces", "get_traces", ["GET"], "proactive-mind decision traces"),
+    ("dialogue/history", "get_platform_flow", ["GET"], "proactive-mind platform conversation history"),
+    ("dialogue/history/save", "post_platform_flow_save", ["POST"], "proactive-mind replace platform conversation history"),
     ("tools", "get_tools", ["GET"], "proactive-mind available tools"),
     ("dialogue/set", "post_dialogue_set", ["POST"], "proactive-mind set dialogue time"),
     ("hobby/set", "post_hobby_set", ["POST"], "proactive-mind set hobby time"),

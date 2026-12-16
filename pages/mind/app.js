@@ -890,6 +890,325 @@
     }
   }
 
+  /* ---------------- 平台流水（可编辑，与 AstrBot 当前对话同步） ---------------- */
+  view.flow = { loaded: false, dirty: false, umo: "", cid: "", title: "", items: [], signature: "" };
+  var FLOW_ROLES = ["user", "assistant", "tool"];
+
+  function flowRoleLabel(role) {
+    return { user: "用户", assistant: "助手（她）", tool: "工具结果" }[role] || role || "?";
+  }
+
+  function normalizeFlowRole(value) {
+    var v = String(value || "").trim().toLowerCase();
+    if (["user", "用户", "我", "主人", "human", "小胡子"].indexOf(v) >= 0) return "user";
+    if (["assistant", "助手", "她", "ai", "bot", "model", "鲸鲸", "潜鲸鲸"].indexOf(v) >= 0) return "assistant";
+    if (["tool", "工具"].indexOf(v) >= 0) return "tool";
+    return "";
+  }
+
+  function flowSignature(items) {
+    return (items || [])
+      .map(function (m) { return (m.role || "") + "\u0002" + String(m.text || ""); })
+      .join("\u0001");
+  }
+
+  function flowContentToText(content) {
+    if (typeof content === "string") return content;
+    if (!Array.isArray(content)) return "";
+    return content
+      .map(function (part) {
+        if (typeof part === "string") return part;
+        if (!part || typeof part !== "object") return "";
+        if (part.type === "text" || part.type === "input_text" || part.type === "output_text") return part.text || "";
+        if (part.type === "image" || part.type === "image_url" || part.type === "input_image") return "[图片]";
+        return part.text || "";
+      })
+      .join("");
+  }
+
+  /* 解析投喂文本：支持 JSON / conversations.db rows（id|session|role|content|...） / "user: 内容" 或纯文本 */
+  function parseFlowInput(raw) {
+    var text = String(raw || "").replace(/\r\n?/g, "\n").trim();
+    if (!text) return [];
+
+    // 1) JSON（数组 / {messages:[...]} / 单条）
+    try {
+      var parsed = JSON.parse(text);
+      var arr = Array.isArray(parsed)
+        ? parsed
+        : (parsed && Array.isArray(parsed.messages) ? parsed.messages : (parsed && typeof parsed === "object" ? [parsed] : null));
+      if (arr && arr.length) {
+        var outJson = [];
+        arr.forEach(function (m) {
+          if (!m || typeof m !== "object") return;
+          var role = normalizeFlowRole(m.role || m.type || "user") || "user";
+          var body = m.text !== undefined ? m.text : m.content;
+          var t = flowContentToText(body);
+          if (t === "" && typeof body === "string") t = body;
+          if (String(t).trim()) outJson.push({ role: role, text: String(t) });
+        });
+        if (outJson.length) return outJson;
+      }
+    } catch (e) { /* 不是 JSON，继续 */ }
+
+    // 2) conversations.db messages 表的行（sqlite3 默认 | 分隔；content 里的换行会跟着记录）
+    var lines = text.split("\n");
+    var starts = [];
+    for (var i = 0; i < lines.length; i++) {
+      if (/^\s*\d+\s*\|/.test(lines[i])) starts.push(i);
+    }
+    if (starts.length && starts[0] === 0) {
+      var records = [];
+      for (var r = 0; r < starts.length; r++) {
+        var s0 = starts[r];
+        var e0 = r + 1 < starts.length ? starts[r + 1] : lines.length;
+        records.push(lines.slice(s0, e0).join("\n"));
+      }
+      var outDb = [];
+      records.forEach(function (rec) {
+        var parts = rec.split("|");
+        if (parts.length < 4) return;
+        var roleRaw = String(parts[2] || "").replace(/^["'\s]+|["'\s]+$/g, "");
+        var role = normalizeFlowRole(roleRaw) || (roleRaw === "system" ? "" : "user");
+        if (!role) return;
+        var content;
+        if (parts.length >= 10) {
+          // id|session|role|content|sender_id|sender_name|group_id|platform|timestamp|metadata
+          content = parts.slice(3, parts.length - 6).join("|");
+        } else {
+          content = parts.slice(3).join("|");
+        }
+        content = String(content || "").trim();
+        if (content) outDb.push({ role: role, text: content });
+      });
+      if (outDb.length) return outDb;
+    }
+
+    // 3) "user: ..." / "她：..." 行；无前缀则每行一条用户消息，续行归到上一条
+    var out = [];
+    lines.forEach(function (line) {
+      var m = /^\s*(user|assistant|tool|用户|我|主人|她|助手|ai|bot)\s*[:：]\s*(.*)$/i.exec(line);
+      if (m) {
+        out.push({ role: normalizeFlowRole(m[1]) || "user", text: m[2] });
+      } else if (out.length) {
+        out[out.length - 1].text += "\n" + line;
+      } else if (line.trim()) {
+        out.push({ role: "user", text: line });
+      }
+    });
+    return out.filter(function (m) { return String(m.text || "").trim(); });
+  }
+
+  async function loadPlatformFlow(force) {
+    var host = document.getElementById("platform-flow");
+    if (!host) return;
+    try {
+      var params = view.flow.umo ? { umo: view.flow.umo } : {};
+      var data = await apiGet("dialogue/history", params);
+      var items = (data.items || []).map(function (m) {
+        return { role: m.role || "user", text: String(m.text || "") };
+      });
+      var sig = flowSignature(items);
+      // 正在编辑 / 焦点在流水区 / 内容没变：不重绘（避免冲掉输入和滚动位置）
+      if (!force && (view.flow.dirty || host.contains(document.activeElement) || sig === view.flow.signature)) {
+        return;
+      }
+      view.flow.umo = data.umo || view.flow.umo || "";
+      view.flow.cid = data.cid || "";
+      view.flow.title = data.title || "";
+      view.flow.items = items;
+      view.flow.signature = sig;
+      view.flow.loaded = true;
+      view.flow.dirty = false;
+      renderPlatformFlow();
+    } catch (error) {
+      host.innerHTML = '<div class="empty">读取平台流水失败：' + esc(error.message) + "</div>";
+    }
+  }
+
+  function flowFeedHtml(pos, label) {
+    return (
+      '<details class="flow-feed" data-pos="' + pos + '">' +
+      "<summary>" + esc(label) + "</summary>" +
+      '<textarea class="flow-feed-text" rows="3" placeholder="在这里输入要插入的消息（支持多行，可带 user:/assistant: 前缀）；也可以把 txt 文件拖到这里，会自动解析并批量插入"></textarea>' +
+      '<div class="actions">' +
+      '<button class="ghost" data-flow-act="insert" data-pos="' + pos + '">插入</button>' +
+      '<span class="meta">支持：纯文本 / user:…assistant:… / conversations.db 的 messages 表行（id|session|role|content|…）</span>' +
+      "</div></details>"
+    );
+  }
+
+  function renderPlatformFlow() {
+    var host = document.getElementById("platform-flow");
+    if (!host) return;
+    var items = view.flow.items || [];
+    var meta = document.getElementById("flow-meta");
+    if (meta) {
+      meta.textContent =
+        "平台流水（可编辑）：" +
+        (view.flow.title ? "「" + view.flow.title + "」　" : "") +
+        (view.flow.cid ? "cid " + view.flow.cid.slice(0, 8) + "　" : "") +
+        items.length + " 条" + (view.flow.dirty ? "（有未保存修改）" : "");
+    }
+    var html = flowFeedHtml(0, "＋ 投喂区：在第 1 条之前插入");
+    items.forEach(function (item, index) {
+      var role = normalizeFlowRole(item.role) || "user";
+      var opts = FLOW_ROLES.map(function (r) {
+        return '<option value="' + r + '"' + (r === role ? " selected" : "") + ">" + esc(flowRoleLabel(r)) + "</option>";
+      }).join("");
+      html +=
+        '<div class="flow-msg role-' + esc(role) + '" data-index="' + index + '">' +
+        '<div class="flow-msg-head">' +
+        '<span class="badge">#' + (index + 1) + " " + esc(flowRoleLabel(role)) + "</span>" +
+        '<select class="flow-role" data-index="' + index + '">' + opts + "</select>" +
+        '<button class="ghost" data-flow-act="delete" data-index="' + index + '">删除</button>' +
+        "</div>" +
+        '<textarea class="flow-text" rows="3" data-index="' + index + '">' + esc(item.text || "") + "</textarea>" +
+        "</div>" +
+        flowFeedHtml(index + 1, "＋ 投喂区：在第 " + (index + 1) + " 条之后 / 第 " + (index + 2) + " 条之前插入");
+    });
+    if (!items.length) {
+      html = flowFeedHtml(0, "＋ 投喂区（当前没有消息，直接插入新消息）");
+    }
+    host.innerHTML = html;
+    bindPlatformFlow();
+  }
+
+  function flowInsertAt(pos, messages) {
+    if (!messages || !messages.length) return 0;
+    pos = Math.max(0, Math.min(pos, view.flow.items.length));
+    var next = view.flow.items.slice(0, pos).concat(messages, view.flow.items.slice(pos));
+    view.flow.items = next;
+    view.flow.dirty = true;
+    view.flow.signature = flowSignature(next);
+    renderPlatformFlow();
+    return messages.length;
+  }
+
+  function bindPlatformFlow() {
+    var host = document.getElementById("platform-flow");
+    if (!host) return;
+
+    host.querySelectorAll("textarea.flow-text").forEach(function (box) {
+      box.addEventListener("input", function () {
+        var idx = Number(box.getAttribute("data-index"));
+        if (!view.flow.items[idx]) return;
+        view.flow.items[idx].text = box.value;
+        view.flow.dirty = true;
+        view.flow.signature = flowSignature(view.flow.items);
+        var meta = document.getElementById("flow-meta");
+        if (meta && meta.textContent.indexOf("有未保存修改") < 0) meta.textContent += "（有未保存修改）";
+      });
+    });
+
+    host.querySelectorAll("select.flow-role").forEach(function (sel) {
+      sel.addEventListener("change", function () {
+        var idx = Number(sel.getAttribute("data-index"));
+        if (!view.flow.items[idx]) return;
+        var role = normalizeFlowRole(sel.value) || "user";
+        view.flow.items[idx].role = role;
+        view.flow.dirty = true;
+        view.flow.signature = flowSignature(view.flow.items);
+        var row = sel.closest(".flow-msg");
+        if (row) {
+          row.className = "flow-msg role-" + role;
+          var badge = row.querySelector(".badge");
+          if (badge) badge.textContent = "#" + (idx + 1) + " " + flowRoleLabel(role);
+        }
+      });
+    });
+
+    host.querySelectorAll('[data-flow-act="delete"]').forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var idx = Number(btn.getAttribute("data-index"));
+        view.flow.items.splice(idx, 1);
+        view.flow.dirty = true;
+        view.flow.signature = flowSignature(view.flow.items);
+        renderPlatformFlow();
+      });
+    });
+
+    host.querySelectorAll('[data-flow-act="insert"]').forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var pos = Number(btn.getAttribute("data-pos")) || 0;
+        var details = btn.closest(".flow-feed");
+        var box = details ? details.querySelector("textarea.flow-feed-text") : null;
+        var messages = parseFlowInput(box ? box.value : "");
+        if (!messages.length) {
+          toast("投喂区里没有可解析的消息", true);
+          return;
+        }
+        var n = flowInsertAt(pos, messages);
+        toast("已在第 " + (pos + 1) + " 条位置插入 " + n + " 条消息（尚未保存到平台）");
+      });
+    });
+
+    host.querySelectorAll(".flow-feed").forEach(function (details) {
+      var box = details.querySelector("textarea.flow-feed-text");
+      if (!box) return;
+      ["dragover", "dragenter"].forEach(function (evt) {
+        details.addEventListener(evt, function (event) {
+          event.preventDefault();
+          details.classList.add("dragging");
+        });
+      });
+      details.addEventListener("dragleave", function () {
+        details.classList.remove("dragging");
+      });
+      details.addEventListener("drop", function (event) {
+        event.preventDefault();
+        details.classList.remove("dragging");
+        var files = (event.dataTransfer && event.dataTransfer.files) || [];
+        if (!files.length) return;
+        var file = files[0];
+        var reader = new FileReader();
+        reader.onload = function () {
+          var messages = parseFlowInput(reader.result);
+          if (!messages.length) {
+            toast("文件里没有可解析的消息", true);
+            return;
+          }
+          var pos = Number(details.getAttribute("data-pos")) || 0;
+          var n = flowInsertAt(pos, messages);
+          toast("已从 " + file.name + " 解析并插入 " + n + " 条消息（尚未保存到平台）");
+        };
+        reader.readAsText(file);
+      });
+    });
+  }
+
+  async function savePlatformFlow() {
+    if (!view.flow.umo) {
+      toast("没有可保存的会话", true);
+      return;
+    }
+    var items = (view.flow.items || []).filter(function (m) { return String(m.text || "").trim(); });
+    try {
+      var res = await apiPost("dialogue/history/save", {
+        umo: view.flow.umo,
+        cid: view.flow.cid || "",
+        messages: items,
+      });
+      view.flow.dirty = false;
+      toast("平台流水已保存（" + ((res && res.count) !== undefined ? res.count : items.length) + " 条）");
+      await loadPlatformFlow(true);
+    } catch (error) {
+      toast("保存平台流水失败：" + error.message, true);
+    }
+  }
+
+  function bindPlatformFlowButtons() {
+    var save = document.getElementById("btn-flow-save");
+    var reload = document.getElementById("btn-flow-reload");
+    if (save) save.addEventListener("click", savePlatformFlow);
+    if (reload) {
+      reload.addEventListener("click", function () {
+        view.flow.dirty = false;
+        loadPlatformFlow(true);
+      });
+    }
+  }
+
   async function load() {
     try {
       var data = await apiGet("state");
@@ -909,6 +1228,7 @@
         ["提示词", function () { renderHints(data); }],
         ["出站处理", function () { renderOutbound(data); }],
         ["轨迹", function () { renderTraces(data); }],
+        ["平台流水", function () { loadPlatformFlow(false); }],
       ].forEach(function (item) {
         try {
           item[1]();
@@ -1320,6 +1640,7 @@
     bindEvents();
     bindHints();
     bindOutbound();
+    bindPlatformFlowButtons();
     var bridge = await waitForBridge(8000);
     if (!bridge) {
       document.getElementById("runtime").textContent =

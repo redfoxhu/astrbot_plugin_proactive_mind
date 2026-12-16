@@ -662,3 +662,18 @@ details.fold .badge.fail { color: #c62828; border-color: #c62828; }
   font-size: 12px;
   line-height: 1.5;
 }
+/* 平台流水（可编辑） */
+#flow-panel { margin-bottom: 12px; }
+.flow-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.flow-head .actions { display: inline-flex; gap: 6px; }
+.flow-feed { margin: 6px 0; padding: 6px 8px; border: 1px dashed rgba(255,255,255,.18); border-radius: 8px; }
+.flow-feed.dragging { border-color: #5ac8fa; background: rgba(90,200,250,.08); }
+.flow-feed summary { cursor: pointer; font-size: 12px; opacity: .85; }
+.flow-feed-text { width: 100%; margin-top: 6px; resize: vertical; min-height: 48px; }
+.flow-msg { margin: 8px 0; padding: 8px; border-radius: 8px; background: rgba(255,255,255,.035); border-left: 3px solid transparent; }
+.flow-msg.role-user { border-left-color: #5ac8fa; }
+.flow-msg.role-assistant { border-left-color: #ff7ab6; }
+.flow-msg.role-tool { border-left-color: #b0b0b0; }
+.flow-msg-head { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; flex-wrap: wrap; }
+.flow-text { width: 100%; resize: vertical; min-height: 44px; font-family: inherit; line-height: 1.5; }
+.flow-subtitle { margin-top: 14px; font-size: 14px; opacity: .8; }

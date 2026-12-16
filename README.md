@@ -3,7 +3,7 @@
 让 AstrBot 的机器人**自己决定**要不要主动、什么时候再醒、醒了之后干什么、要不要说话。
 v0.5 起按 **对话 / 爱好 / 临时** 三类作业管理节奏，一轮决策只在**同一个上下文**里注入一次人格、一次流水。
 
-- 插件名：`astrbot_plugin_proactive_mind`　版本：`0.11.1`
+- 插件名：`astrbot_plugin_proactive_mind`　版本：`0.12.0`
 - 适配：AstrBot `>= 4.24.0, < 5`（4.29.4 实机验证）
 - 依赖：无第三方包
 
@@ -141,6 +141,15 @@ python -m compileall -q .
 ---
 
 ## 更新日志
+
+### 0.12.0
+
+- 面板「最近决策轨迹」新增「平台流水（可编辑）」区，正文与 AstrBot 当前对话同步（含每条用户消息）：
+  - 每条消息可直接改角色/正文、删除；每条消息前/后有可折叠「投喂区」可插入新消息；
+  - 投喂区支持输入多行文本、拖入 txt 文件批量解析插入；
+  - 支持粘贴 LivingMemory `conversations.db` 的 `messages` 表多行记录（`id|session|role|content|…`）自动转成消息；
+  - 「保存到平台流水」经 AstrBot 的 `conversation_manager.create_event_writer(...).save_history()` 写回平台会话（会生成一条 `legacy_replace` rebase）。
+  - 新增接口：`GET page/dialogue/history`、`POST page/dialogue/history/save`。
 
 ### 0.11.1
 

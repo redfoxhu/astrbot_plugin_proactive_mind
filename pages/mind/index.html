@@ -248,6 +248,19 @@
     </details>
 
     <h2>最近决策轨迹</h2>
+    <div class="panel" id="flow-panel">
+      <div class="flow-head">
+        <span class="meta" id="flow-meta">平台流水（可编辑）：正在读取…</span>
+        <span class="actions">
+          <button class="primary" id="btn-flow-save">保存到平台流水</button>
+          <button class="ghost" id="btn-flow-reload">重新读取</button>
+        </span>
+      </div>
+      <div class="meta">每条消息正文可直接改；消息前/后的「投喂区」可展开输入或拖入 txt 文件批量插入。
+        支持粘贴 conversations.db 的 messages 表多行记录（自动转成消息）。</div>
+      <div id="platform-flow"><div class="empty">正在读取…</div></div>
+    </div>
+    <h3 class="flow-subtitle">决策轨迹（只读）</h3>
     <div id="traces"><div class="empty">正在读取…</div></div>
 
     <div id="toast"></div>

@@ -1383,6 +1383,48 @@ class MergeTopicDiffTests(unittest.TestCase):
         self.assertIn("话题合并：新增", src)
 
 
+class PlatformFlowPanelTests(unittest.TestCase):
+    """面板「最近决策轨迹」正文与平台流水同步、可增删改（2026-12-16）。"""
+
+    def test_routes(self) -> None:
+        api = (PLUGIN_ROOT / "core" / "webapi.py").read_text(encoding="utf-8")
+        self.assertIn('("dialogue/history", "get_platform_flow"', api)
+        self.assertIn('("dialogue/history/save", "post_platform_flow_save"', api)
+
+    def test_read_uses_conversation_manager(self) -> None:
+        api = (PLUGIN_ROOT / "core" / "webapi.py").read_text(encoding="utf-8")
+        body = api.split("async def get_platform_flow", 1)[1].split("async def post_platform_flow_save", 1)[0]
+        for needle in ("get_curr_conversation_id", "get_conversation", "json.loads", "items"):
+            self.assertIn(needle, body)
+
+    def test_save_uses_event_writer(self) -> None:
+        api = (PLUGIN_ROOT / "core" / "webapi.py").read_text(encoding="utf-8")
+        body = api.split("async def post_platform_flow_save", 1)[1].split("    async def ", 1)[0]
+        for needle in ("create_event_writer", "save_history", "expected_revision", 'origin="user"'):
+            self.assertIn(needle, body)
+
+    def test_panel_section_and_controls(self) -> None:
+        html = (PLUGIN_ROOT / "pages" / "mind" / "index.html").read_text(encoding="utf-8")
+        for needle in ('id="platform-flow"', 'id="btn-flow-save"', 'id="btn-flow-reload"', 'id="flow-meta"'):
+            self.assertIn(needle, html)
+
+    def test_js_editor_and_parser(self) -> None:
+        js = (PLUGIN_ROOT / "pages" / "mind" / "app.js").read_text(encoding="utf-8")
+        for needle in (
+            "function parseFlowInput",
+            "function loadPlatformFlow",
+            "function renderPlatformFlow",
+            "function savePlatformFlow",
+            'apiGet("dialogue/history"',
+            'apiPost("dialogue/history/save"',
+            "flow-feed",
+            "flow-text",
+            "readAsText",
+            "data-flow-act",
+        ):
+            self.assertIn(needle, js)
+
+
 class SdLookGatingTests(unittest.TestCase):
     """关闭「看自己生成的图」后，sd_look 不该暴露（2026-12-15）。"""
 
