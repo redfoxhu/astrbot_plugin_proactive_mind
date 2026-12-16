@@ -1510,6 +1510,16 @@ class PlatformFlowPanelTests(unittest.TestCase):
         html = (PLUGIN_ROOT / "pages" / "mind" / "index.html").read_text(encoding="utf-8")
         self.assertIn('id="btn-flow-collapse-tools"', html)
 
+
+    def test_tsv_input_parsing(self) -> None:
+        """投喂区要能解析 conversations.db messages 的 TSV 导出（制表符+多行正文）。"""
+        js = (PLUGIN_ROOT / "pages" / "mind" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("conversations.db messages 的 TSV 导出", js)
+        self.assertIn("tsvStarts", js)
+        # 解析后插入仍走 renderPlatformFlow（按当前排序状态渲染）
+        body = js.split("function flowInsertAt", 1)[1].split("function bindPlatformFlow", 1)[0]
+        self.assertIn("renderPlatformFlow();", body)
+
 class SdLookGatingTests(unittest.TestCase):
     """关闭「看自己生成的图」后，sd_look 不该暴露（2026-12-15）。"""
 

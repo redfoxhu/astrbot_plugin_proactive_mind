@@ -3,7 +3,7 @@
 让 AstrBot 的机器人**自己决定**要不要主动、什么时候再醒、醒了之后干什么、要不要说话。
 v0.5 起按 **对话 / 爱好 / 临时** 三类作业管理节奏，一轮决策只在**同一个上下文**里注入一次人格、一次流水。
 
-- 插件名：`astrbot_plugin_proactive_mind`　版本：`0.12.6`
+- 插件名：`astrbot_plugin_proactive_mind`　版本：`0.12.7`
 - 适配：AstrBot `>= 4.24.0, < 5`（4.29.4 实机验证）
 - 依赖：无第三方包
 
@@ -141,6 +141,10 @@ python -m compileall -q .
 ---
 
 ## 更新日志
+
+### 0.12.7
+
+- 投喂区解析补上 conversations.db `messages` 的 **TSV（制表符）导出**格式（`id\tsession\trole\t正文(含多行)\tsender_id\t…`）：原先只认 `|` 分隔，导致整份 txt 被当成 1 条用户消息。
 
 ### 0.12.6
 

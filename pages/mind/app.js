@@ -931,6 +931,30 @@
       }
     } catch (e) { /* 不是 JSON，继续 */ }
 
+    // 1b) conversations.db messages 的 TSV 导出（制表符分隔、content 含多行）
+    var lines = text.split("\n");
+    var tsvStarts = [];
+    for (var ti = 0; ti < lines.length; ti++) {
+      if (/^\d+\t/.test(lines[ti])) tsvStarts.push(ti);
+    }
+    if (tsvStarts.length && tsvStarts[0] === 0) {
+      var outTsv = [];
+      for (var t = 0; t < tsvStarts.length; t++) {
+        var ta = tsvStarts[t];
+        var tb = t + 1 < tsvStarts.length ? tsvStarts[t + 1] : lines.length;
+        var recText = lines.slice(ta, tb).join("\n").replace(/\s+$/, "");
+        var head = /^(\d+)\t([^\t]*)\t([^\t]*)\t/.exec(recText);
+        if (!head) continue;
+        var tail = /\t([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t([\d.]+)\t(\{[^\n]*\})\s*$/.exec(recText);
+        if (!tail) continue;
+        var body = recText.slice(head[0].length, tail.index);
+        var role = normalizeFlowRole(head[3]) || (head[3] === "system" ? "" : "user");
+        if (!role) continue;
+        if (String(body).trim()) outTsv.push({ role: role, text: body });
+      }
+      if (outTsv.length) return outTsv;
+    }
+
     // 2) conversations.db messages 表的行（sqlite3 默认 | 分隔；content 里的换行会跟着记录）
     var lines = text.split("\n");
     var starts = [];
