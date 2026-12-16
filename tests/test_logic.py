@@ -1385,6 +1385,35 @@ class MergeTopicDiffTests(unittest.TestCase):
 
 
 
+class FlowUiStateAndClearTests(unittest.TestCase):
+    """决策轨迹视图：状态持久化 / 一键清空 / 取消复原（2026-12-16）。"""
+
+    def test_persisted_ui_prefs(self) -> None:
+        js = (PLUGIN_ROOT / "pages" / "mind" / "app.js").read_text(encoding="utf-8")
+        for needle in ("loadFlowUiPrefs", "saveFlowUiPrefs", "window.localStorage", "pmind.flow.ui"):
+            self.assertIn(needle, js)
+        start = js.split("async function start() {", 1)[1]
+        self.assertIn("loadFlowUiPrefs();", start.split("await load();", 1)[0])
+
+    def test_clear_and_cancel(self) -> None:
+        html = (PLUGIN_ROOT / "pages" / "mind" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('id="btn-flow-clear"', html)
+        self.assertIn('id="btn-flow-cancel"', html)
+        js = (PLUGIN_ROOT / "pages" / "mind" / "app.js").read_text(encoding="utf-8")
+        for needle in ("function clearFlowAll", "function cancelFlowEdit", "baselineItems", "markFlowDirty"):
+            self.assertIn(needle, js)
+        self.assertIn('clear_traces: !!view.flow.clearedTraces', js)
+        css = (PLUGIN_ROOT / "pages" / "mind" / "style.css").read_text(encoding="utf-8")
+        self.assertIn(".btn-cancel", css)
+
+    def test_backend_clear_traces(self) -> None:
+        state = (PLUGIN_ROOT / "core" / "state.py").read_text(encoding="utf-8")
+        self.assertIn("def clear_traces", state)
+        api = (PLUGIN_ROOT / "core" / "webapi.py").read_text(encoding="utf-8")
+        self.assertIn('params.get("clear_traces")', api)
+        self.assertIn("clear_traces()", api)
+
+
 class PlatformFlowPanelTests(unittest.TestCase):
     """面板「最近决策轨迹」正文与平台流水同步、可增删改（2026-12-16）。"""
 

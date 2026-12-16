@@ -263,6 +263,13 @@ class StateStore:
             del traces[: len(traces) - limit]
         return trace
 
+    def clear_traces(self) -> int:
+        """清空全部决策轨迹（面板「一键清空」保存时调用），返回清掉的条数。"""
+        traces = self._data.get("traces") or []
+        count = len(traces)
+        self._data["traces"] = []
+        return count
+
     def traces(self, limit: int | None = None) -> list[dict[str, Any]]:
         """读取最近轨迹（新的在前）。"""
         traces = list(self._data.get("traces") or [])

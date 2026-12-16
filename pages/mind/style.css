@@ -687,3 +687,5 @@ details.fold .badge.fail { color: #c62828; border-color: #c62828; }
 .flow-tool { margin: 4px 0; }
 .flow-tool-head { font-size: 11px; opacity: .65; }
 .flow-tool-text { white-space: pre-wrap; word-break: break-word; margin: 2px 0 0; font-size: 12px; opacity: .9; max-height: 160px; overflow: auto; }
+.btn-cancel { background: #1f8f4e; border-color: #1f8f4e; color: #fff; }
+.btn-cancel:hover { background: #25a65b; }

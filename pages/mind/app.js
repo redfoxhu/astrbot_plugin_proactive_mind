@@ -1107,6 +1107,71 @@
     return out;
   }
 
+  var FLOW_UI_KEY = "pmind.flow.ui.v1";
+
+  function loadFlowUiPrefs() {
+    try {
+      var raw = window.localStorage.getItem(FLOW_UI_KEY);
+      if (!raw) return;
+      var prefs = JSON.parse(raw);
+      if (prefs && typeof prefs === "object") {
+        if (prefs.flowOrder === "desc" || prefs.flowOrder === "asc") view.ui.flowOrder = prefs.flowOrder;
+        view.ui.collapsedUser = !!prefs.collapsedUser;
+        view.ui.collapsedAssistant = !!prefs.collapsedAssistant;
+        view.ui.collapsedTools = !!prefs.collapsedTools;
+      }
+    } catch (error) { /* localStorage 不可用就保持默认 */ }
+  }
+
+  function saveFlowUiPrefs() {
+    try {
+      window.localStorage.setItem(
+        FLOW_UI_KEY,
+        JSON.stringify({
+          flowOrder: view.ui.flowOrder,
+          collapsedUser: !!view.ui.collapsedUser,
+          collapsedAssistant: !!view.ui.collapsedAssistant,
+          collapsedTools: !!view.ui.collapsedTools,
+        })
+      );
+    } catch (error) { /* 忽略 */ }
+  }
+
+  function cloneFlowList(value) {
+    return JSON.parse(JSON.stringify(value || []));
+  }
+
+  function markFlowDirty() {
+    view.flow.dirty = true;
+    view.flow.signature = flowSignature(view.flow.items);
+    var cancelBtn = document.getElementById("btn-flow-cancel");
+    if (cancelBtn) cancelBtn.style.display = "";
+    var meta = document.getElementById("flow-meta");
+    if (meta && meta.textContent.indexOf("有未保存修改") < 0) meta.textContent += "（有未保存修改）";
+  }
+
+  function cancelFlowEdit() {
+    if (!view.flow.baselineItems) return;
+    view.flow.items = cloneFlowList(view.flow.baselineItems);
+    view.traces = cloneFlowList(view.flow.baselineTraces);
+    view.flow.dirty = false;
+    view.flow.clearedTraces = false;
+    view.flow.signature = view.flow.baselineSignature || flowSignature(view.flow.items);
+    var cancelBtn = document.getElementById("btn-flow-cancel");
+    if (cancelBtn) cancelBtn.style.display = "none";
+    renderPlatformFlow();
+    toast("已复原");
+  }
+
+  function clearFlowAll() {
+    view.flow.items = [];
+    view.traces = [];
+    view.flow.clearedTraces = true;
+    markFlowDirty();
+    renderPlatformFlow();
+    toast("已清空（点“保存到平台流水”后平台流水也会清空；点“取消”可复原）");
+  }
+
   function updateFlowButtonLabels() {
     var orderBtn = document.getElementById("btn-flow-order");
     if (orderBtn) orderBtn.textContent = view.ui.flowOrder === "desc" ? "切换为正序" : "切换为倒序";
@@ -1142,6 +1207,10 @@
       view.flow.signature = sig;
       view.flow.loaded = true;
       view.flow.dirty = false;
+      view.flow.clearedTraces = false;
+      view.flow.baselineItems = cloneFlowList(items);
+      view.flow.baselineTraces = cloneFlowList(traces);
+      view.flow.baselineSignature = sig;
       renderPlatformFlow();
     } catch (error) {
       host.innerHTML = '<div class="empty">读取平台流水失败：' + esc(error.message) + "</div>";
@@ -1229,6 +1298,8 @@
     host.innerHTML = html;
     bindPlatformFlow();
     updateFlowButtonLabels();
+    var cancelBtn = document.getElementById("btn-flow-cancel");
+    if (cancelBtn) cancelBtn.style.display = view.flow.dirty ? "" : "none";
   }
 
   function flowInsertAt(pos, messages) {
@@ -1236,8 +1307,7 @@
     pos = Math.max(0, Math.min(pos, view.flow.items.length));
     var next = view.flow.items.slice(0, pos).concat(messages, view.flow.items.slice(pos));
     view.flow.items = next;
-    view.flow.dirty = true;
-    view.flow.signature = flowSignature(next);
+    markFlowDirty();
     renderPlatformFlow();
     return messages.length;
   }
@@ -1251,10 +1321,7 @@
         var idx = Number(box.getAttribute("data-index"));
         if (!view.flow.items[idx]) return;
         view.flow.items[idx].text = box.value;
-        view.flow.dirty = true;
-        view.flow.signature = flowSignature(view.flow.items);
-        var meta = document.getElementById("flow-meta");
-        if (meta && meta.textContent.indexOf("有未保存修改") < 0) meta.textContent += "（有未保存修改）";
+        markFlowDirty();
       });
     });
 
@@ -1264,8 +1331,7 @@
         if (!view.flow.items[idx]) return;
         var role = normalizeFlowRole(sel.value) || "user";
         view.flow.items[idx].role = role;
-        view.flow.dirty = true;
-        view.flow.signature = flowSignature(view.flow.items);
+        markFlowDirty();
         var row = sel.closest(".flow-msg");
         if (row) {
           row.className = "flow-msg role-" + role;
@@ -1286,8 +1352,7 @@
         }
         drop.sort(function (a, b) { return b - a; });
         drop.forEach(function (i) { view.flow.items.splice(i, 1); });
-        view.flow.dirty = true;
-        view.flow.signature = flowSignature(view.flow.items);
+        markFlowDirty();
         renderPlatformFlow();
       });
     });
@@ -1352,8 +1417,12 @@
         umo: view.flow.umo,
         cid: view.flow.cid || "",
         messages: items,
+        clear_traces: !!view.flow.clearedTraces,
       });
       view.flow.dirty = false;
+      view.flow.clearedTraces = false;
+      var cancelBtn = document.getElementById("btn-flow-cancel");
+      if (cancelBtn) cancelBtn.style.display = "none";
       toast("平台流水已保存（" + ((res && res.count) !== undefined ? res.count : items.length) + " 条）");
       await loadPlatformFlow(true);
     } catch (error) {
@@ -1378,27 +1447,35 @@
     if (orderBtn) {
       orderBtn.addEventListener("click", function () {
         view.ui.flowOrder = view.ui.flowOrder === "desc" ? "asc" : "desc";
+        saveFlowUiPrefs();
         renderPlatformFlow();
       });
     }
     if (collapseUser) {
       collapseUser.addEventListener("click", function () {
         view.ui.collapsedUser = !view.ui.collapsedUser;
+        saveFlowUiPrefs();
         renderPlatformFlow();
       });
     }
     if (collapseAssistant) {
       collapseAssistant.addEventListener("click", function () {
         view.ui.collapsedAssistant = !view.ui.collapsedAssistant;
+        saveFlowUiPrefs();
         renderPlatformFlow();
       });
     }
     if (collapseTools) {
       collapseTools.addEventListener("click", function () {
         view.ui.collapsedTools = !view.ui.collapsedTools;
+        saveFlowUiPrefs();
         renderPlatformFlow();
       });
     }
+    var clearBtn = document.getElementById("btn-flow-clear");
+    if (clearBtn) clearBtn.addEventListener("click", clearFlowAll);
+    var cancelBtn = document.getElementById("btn-flow-cancel");
+    if (cancelBtn) cancelBtn.addEventListener("click", cancelFlowEdit);
     updateFlowButtonLabels();
   }
 
@@ -1849,6 +1926,7 @@
   }
 
   async function start() {
+    loadFlowUiPrefs();
     bindEvents();
     bindHints();
     bindOutbound();
