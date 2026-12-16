@@ -845,9 +845,7 @@
       "</div>" +
       (trace.reason ? '<div class="quote">判断：' + esc(trace.reason) + "</div>" : "") +
       (trace.thought ? '<div class="quote">想法：' + esc(trace.thought) + "</div>" : "") +
-      (trace.message ? '<div class="quote">' + (trace.message_source === "main_agent" ? "回复（主 Agent）：" : "要说：") + esc(trace.message) + "</div>" : "") +
       steps +
-      '<div class="meta">下次：' + esc(trace.next_wake_at ? formatTime(trace.next_wake_at) : "未安排") + "</div>" +
       detail + "</div>"
     );
   }
@@ -871,6 +869,7 @@
   view.ui.flowOrder = "asc";          // asc 正序 / desc 倒序
   view.ui.collapsedUser = false;
   view.ui.collapsedAssistant = false;
+  view.ui.collapsedTools = false;
   var FLOW_ROLES = ["user", "assistant", "tool"];
 
   function flowRoleLabel(role) {
@@ -1004,20 +1003,53 @@
   }
 
   /* 把决策轨迹合并进平台流水的对应位置：按 trace.message 与 assistant 消息正文匹配；
-     匹配不上的（例如没有回复的兜底记录）按时间插到最近的锚点消息后面。 */
+     匹配不上的（例如没有回复的兜底记录）按时间插到最近的锚点消息后面。
+     助手消息同一轮用到的工具（空正文的 assistant 占位 + 随后的 tool 结果）并入该条助手消息。 */
   function buildFlowNodes() {
     var items = view.flow.items || [];
     var traces = view.traces || [];
-    var nodes = items.map(function (m, i) {
-      return {
+    var nodes = [];
+    var pendingTools = [];
+
+    function attachPending(node) {
+      if (pendingTools.length && node) {
+        node.tools = pendingTools.slice();
+      }
+      pendingTools = [];
+    }
+
+    items.forEach(function (m, i) {
+      var role = normalizeFlowRole(m.role) || "user";
+      var text = String(m.text || "");
+      if (role === "tool") {
+        pendingTools.push({ index: i, text: text });
+        return;
+      }
+      if (role === "assistant" && !text.trim()) {
+        // 工具调用轮的空正文占位：算作工具组的一部分（保留 index 便于删除时一并删），不单独显示
+        pendingTools.push({ index: i, text: "", placeholder: true });
+        return;
+      }
+      var node = {
         kind: "msg",
         index: i,
-        role: normalizeFlowRole(m.role) || "user",
-        text: String(m.text || ""),
+        role: role,
+        text: text,
         traces: [],
+        tools: [],
         time: 0,
       };
+      if (pendingTools.length) {
+        if (role === "assistant") attachPending(node);
+        else if (nodes.length) nodes[nodes.length - 1].tools = (nodes[nodes.length - 1].tools || []).concat(pendingTools), pendingTools = [];
+        else attachPending(node);
+      }
+      nodes.push(node);
     });
+    if (pendingTools.length) {
+      if (nodes.length) nodes[nodes.length - 1].tools = (nodes[nodes.length - 1].tools || []).concat(pendingTools);
+    }
+
     var stray = [];
     traces.forEach(function (trace) {
       var tText = normFlowText(trace.message || "");
@@ -1037,9 +1069,15 @@
           if (score > bestScore) { bestScore = score; bestIdx = i; }
         }
       }
+      var target = null;
       if (bestIdx >= 0 && bestScore >= 0.8) {
-        nodes[bestIdx].traces.push(trace);
-        if (tTime && (!nodes[bestIdx].time || tTime < nodes[bestIdx].time)) nodes[bestIdx].time = tTime;
+        for (var n = 0; n < nodes.length; n++) {
+          if (nodes[n].index === bestIdx) { target = nodes[n]; break; }
+        }
+      }
+      if (target) {
+        target.traces.push(trace);
+        if (tTime && (!target.time || tTime < target.time)) target.time = tTime;
       } else {
         stray.push({ kind: "trace", trace: trace, time: tTime });
       }
@@ -1074,6 +1112,8 @@
     if (u) u.textContent = view.ui.collapsedUser ? "展开所有用户消息" : "折叠所有用户消息";
     var a = document.getElementById("btn-flow-collapse-assistant");
     if (a) a.textContent = view.ui.collapsedAssistant ? "展开所有助手消息" : "折叠所有助手消息";
+    var t = document.getElementById("btn-flow-collapse-tools");
+    if (t) t.textContent = view.ui.collapsedTools ? "展开所有工具" : "折叠所有工具";
   }
 
   async function loadPlatformFlow(force) {
@@ -1148,6 +1188,21 @@
       var opts = FLOW_ROLES.map(function (r) {
         return '<option value="' + r + '"' + (r === role ? " selected" : "") + ">" + esc(flowRoleLabel(r)) + "</option>";
       }).join("");
+      var toolsHtml = "";
+      if (node.tools && node.tools.length) {
+        var shownTools = node.tools.filter(function (tool) { return !tool.placeholder; });
+        var toolItems = shownTools.map(function (tool) {
+          return (
+            '<div class="flow-tool" data-index="' + tool.index + '">' +
+            '<div class="flow-tool-head">工具结果 #' + (tool.index + 1) + "</div>" +
+            '<pre class="flow-tool-text">' + esc(tool.text) + "</pre></div>"
+          );
+        }).join("");
+        if (!toolItems) toolItems = '<div class="flow-tool"><div class="flow-tool-head">（工具调用，无文本结果）</div></div>';
+        toolsHtml =
+          '<details class="flow-tools"' + (view.ui.collapsedTools ? "" : " open") + ">" +
+          "<summary>工具调用 / 结果（" + shownTools.length + " 条）</summary>" + toolItems + "</details>";
+      }
       html +=
         '<div class="flow-node">' +
         '<div class="flow-msg role-' + esc(role) + '" data-index="' + index + '">' +
@@ -1158,7 +1213,7 @@
         "</div>" +
         '<div class="flow-body"' + (collapsed ? ' style="display:none"' : "") + '>' +
         '<textarea class="flow-text" rows="3" data-index="' + index + '">' + esc(node.text) + "</textarea>" +
-        "</div></div>";
+        "</div>" + toolsHtml + "</div>";
       if (node.traces && node.traces.length) {
         html += '<div class="flow-traces">' + node.traces.map(traceHtml).join("") + "</div>";
       }
@@ -1221,7 +1276,14 @@
     host.querySelectorAll('[data-flow-act="delete"]').forEach(function (btn) {
       btn.addEventListener("click", function () {
         var idx = Number(btn.getAttribute("data-index"));
-        view.flow.items.splice(idx, 1);
+        var nodes = buildFlowNodes();
+        var node = nodes.find(function (n) { return n.kind === "msg" && n.index === idx; });
+        var drop = [idx];
+        if (node && node.tools && node.tools.length) {
+          node.tools.forEach(function (tool) { drop.push(tool.index); });
+        }
+        drop.sort(function (a, b) { return b - a; });
+        drop.forEach(function (i) { view.flow.items.splice(i, 1); });
         view.flow.dirty = true;
         view.flow.signature = flowSignature(view.flow.items);
         renderPlatformFlow();
@@ -1303,6 +1365,7 @@
     var orderBtn = document.getElementById("btn-flow-order");
     var collapseUser = document.getElementById("btn-flow-collapse-user");
     var collapseAssistant = document.getElementById("btn-flow-collapse-assistant");
+    var collapseTools = document.getElementById("btn-flow-collapse-tools");
     if (save) save.addEventListener("click", savePlatformFlow);
     if (reload) {
       reload.addEventListener("click", function () {
@@ -1328,7 +1391,28 @@
         renderPlatformFlow();
       });
     }
+    if (collapseTools) {
+      collapseTools.addEventListener("click", function () {
+        view.ui.collapsedTools = !view.ui.collapsedTools;
+        renderPlatformFlow();
+      });
+    }
     updateFlowButtonLabels();
+  }
+
+  function isEditing() {
+    // 只有"正在输入"（文本框/时间选择器/多行文本）才阻止重绘；
+    // 点按钮后按钮自己会拿到焦点，不能再因此跳过渲染，否则点了没反应。
+    var active = document.activeElement;
+    if (!active || typeof active.closest !== "function") return false;
+    if (!active.closest("#sessions")) return false;
+    var tag = (active.tagName || "").toLowerCase();
+    if (tag === "textarea") return true;
+    if (tag === "input") {
+      var type = (active.type || "text").toLowerCase();
+      return type !== "button" && type !== "submit" && type !== "checkbox";
+    }
+    return false;
   }
 
   async function load() {

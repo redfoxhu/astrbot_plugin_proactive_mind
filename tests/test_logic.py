@@ -1446,6 +1446,27 @@ class PlatformFlowPanelTests(unittest.TestCase):
         self.assertIn('node.kind === "trace"', js)
         self.assertIn("node.traces.map(traceHtml)", js)
 
+
+    def test_is_editing_defined(self) -> None:
+        js = (PLUGIN_ROOT / "pages" / "mind" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("function isEditing()", js)
+
+    def test_inline_trace_hides_duplicate_reply(self) -> None:
+        js = (PLUGIN_ROOT / "pages" / "mind" / "app.js").read_text(encoding="utf-8")
+        self.assertNotIn("回复（主 Agent）：", js)
+        # traceHtml 里不再有「下次：」这一行
+        body = js.split("function traceHtml(trace)", 1)[1].split("function tickCountdown", 1)[0]
+        self.assertNotIn("下次：", body)
+        self.assertNotIn("回复（主 Agent）", body)
+
+    def test_tool_grouping_and_button(self) -> None:
+        js = (PLUGIN_ROOT / "pages" / "mind" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("pendingTools", js)
+        self.assertIn("view.ui.collapsedTools", js)
+        self.assertIn("flow-tools", js)
+        html = (PLUGIN_ROOT / "pages" / "mind" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('id="btn-flow-collapse-tools"', html)
+
 class SdLookGatingTests(unittest.TestCase):
     """关闭「看自己生成的图」后，sd_look 不该暴露（2026-12-15）。"""
 
