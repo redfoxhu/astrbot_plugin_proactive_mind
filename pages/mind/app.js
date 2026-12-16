@@ -1545,7 +1545,7 @@
         ["提示词", function () { renderHints(data); }],
         ["出站处理", function () { renderOutbound(data); }],
         ["平台流水", function () {
-          view.traces = data.traces || [];
+          // 不在 load() 里直接改 view.traces：正在编辑/已清空时会被 20 秒刷新冲回来
           loadPlatformFlow(false);
         }],
       ].forEach(function (item) {

@@ -1428,6 +1428,16 @@ class FlowUiStateAndClearTests(unittest.TestCase):
         self.assertIn("button.btn-cancel", css)
         self.assertIn("#1f8f4e", css)
 
+
+    def test_clear_then_insert_keeps_traces_hidden(self) -> None:
+        """清空+投喂后 20 秒刷新不能把 traces 冲回来；load() 不许直接改 view.traces。"""
+        js = (PLUGIN_ROOT / "pages" / "mind" / "app.js").read_text(encoding="utf-8")
+        seg = js.split('["平台流水", function () {', 1)[1].split("}],", 1)[0]
+        self.assertNotIn("view.traces =", seg)
+        body = js.split("async function loadPlatformFlow", 1)[1].split("function flowFeedHtml", 1)[0]
+        self.assertIn("view.flow.dirty", body)
+        self.assertIn("view.traces = traces;", body)
+
 class PlatformFlowPanelTests(unittest.TestCase):
     """面板「最近决策轨迹」正文与平台流水同步、可增删改（2026-12-16）。"""
 
