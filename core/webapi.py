@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import difflib
 import time
 from datetime import datetime
@@ -281,7 +282,8 @@ class PageApi:
             if isinstance(history, str):
                 try:
                     history = json.loads(history or "[]")
-                except Exception:
+                except Exception as _exc:
+                    self.log.warning(f"[proactive_mind] 平台流水 JSON 解析失败: {_exc}")
                     history = []
             items: list[dict[str, str]] = []
             for message in history or []:
