@@ -3,7 +3,7 @@
 让 AstrBot 的机器人**自己决定**要不要主动、什么时候再醒、醒了之后干什么、要不要说话。
 v0.5 起按 **对话 / 爱好 / 临时** 三类作业管理节奏，一轮决策只在**同一个上下文**里注入一次人格、一次流水。
 
-- 插件名：`astrbot_plugin_proactive_mind`　版本：`0.12.5`
+- 插件名：`astrbot_plugin_proactive_mind`　版本：`0.12.6`
 - 适配：AstrBot `>= 4.24.0, < 5`（4.29.4 实机验证）
 - 依赖：无第三方包
 
@@ -141,6 +141,11 @@ python -m compileall -q .
 ---
 
 ## 更新日志
+
+### 0.12.6
+
+- 修视图状态不持久：排序/折叠状态改由服务端保存（`page/flow/ui`、`page/flow/ui/save`，存在会话的 `flow_ui` 里），localStorage 仅作本地兜底；iframe 里 localStorage 不可用也能保持。
+- 修绿色「取消」按钮看不见字：`button.ghost` 的选择器优先级压过 `.btn-cancel`，改为 `button.btn-cancel` 强制绿底白字。
 
 ### 0.12.5
 

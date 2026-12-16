@@ -217,6 +217,55 @@ class PageApi:
             return fail(f"读取工具失败: {exc}")
 
     # ------------------------------------------------------------------
+    # 决策轨迹视图偏好（排序 / 折叠状态，服务端保存，跨刷新/设备一致）
+    # ------------------------------------------------------------------
+    def _flow_ui_defaults(self) -> dict[str, Any]:
+        return {
+            "flowOrder": "asc",
+            "collapsedUser": False,
+            "collapsedAssistant": False,
+            "collapsedTools": False,
+        }
+
+    async def get_flow_ui(self) -> dict[str, Any]:
+        try:
+            params = await _read_payload()
+            umo = str(params.get("umo") or "").strip() or self._platform_default_umo()
+            prefs = dict(self._flow_ui_defaults())
+            if umo:
+                session = self.plugin.store.session(umo)
+                stored = session.get("flow_ui")
+                if isinstance(stored, dict):
+                    if stored.get("flowOrder") in ("asc", "desc"):
+                        prefs["flowOrder"] = stored["flowOrder"]
+                    for key in ("collapsedUser", "collapsedAssistant", "collapsedTools"):
+                        prefs[key] = bool(stored.get(key, False))
+            return ok({"umo": umo, "prefs": prefs})
+        except Exception as exc:  # noqa: BLE001
+            return fail(f"读取视图偏好失败: {exc}")
+
+    async def post_flow_ui(self) -> dict[str, Any]:
+        try:
+            params = await _read_payload()
+            umo = str(params.get("umo") or "").strip() or self._platform_default_umo()
+            if not umo:
+                return fail("没有可用会话")
+            prefs = self._flow_ui_defaults()
+            order = str(params.get("flowOrder") or "").strip()
+            if order in ("asc", "desc"):
+                prefs["flowOrder"] = order
+            for key in ("collapsedUser", "collapsedAssistant", "collapsedTools"):
+                if key in params:
+                    value = params.get(key)
+                    prefs[key] = value if isinstance(value, bool) else str(value).lower() in ("1", "true", "yes", "on")
+            session = self.plugin.store.session(umo)
+            session["flow_ui"] = prefs
+            await self.plugin.store.save()
+            return ok({"umo": umo, "prefs": prefs})
+        except Exception as exc:  # noqa: BLE001
+            return fail(f"保存视图偏好失败: {exc}")
+
+    # ------------------------------------------------------------------
     # 平台流水（只读/可写）——面板「最近决策轨迹」用
     # ------------------------------------------------------------------
     def _platform_default_umo(self) -> str:
@@ -1035,6 +1084,8 @@ ROUTES: tuple[tuple[str, str, list[str], str], ...] = (
     ("traces", "get_traces", ["GET"], "proactive-mind decision traces"),
     ("dialogue/history", "get_platform_flow", ["GET"], "proactive-mind platform conversation history"),
     ("dialogue/history/save", "post_platform_flow_save", ["POST"], "proactive-mind replace platform conversation history"),
+    ("flow/ui", "get_flow_ui", ["GET"], "proactive-mind flow view ui prefs"),
+    ("flow/ui/save", "post_flow_ui", ["POST"], "proactive-mind save flow view ui prefs"),
     ("tools", "get_tools", ["GET"], "proactive-mind available tools"),
     ("dialogue/set", "post_dialogue_set", ["POST"], "proactive-mind set dialogue time"),
     ("hobby/set", "post_hobby_set", ["POST"], "proactive-mind set hobby time"),

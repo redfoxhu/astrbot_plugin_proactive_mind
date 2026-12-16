@@ -1414,6 +1414,20 @@ class FlowUiStateAndClearTests(unittest.TestCase):
         self.assertIn("clear_traces()", api)
 
 
+
+    def test_ui_prefs_server_side(self) -> None:
+        api = (PLUGIN_ROOT / "core" / "webapi.py").read_text(encoding="utf-8")
+        self.assertIn('("flow/ui", "get_flow_ui"', api)
+        self.assertIn('("flow/ui/save", "post_flow_ui"', api)
+        js = (PLUGIN_ROOT / "pages" / "mind" / "app.js").read_text(encoding="utf-8")
+        self.assertIn('apiGet("flow/ui"', js)
+        self.assertIn('apiPost("flow/ui/save"', js)
+
+    def test_cancel_button_css_specificity(self) -> None:
+        css = (PLUGIN_ROOT / "pages" / "mind" / "style.css").read_text(encoding="utf-8")
+        self.assertIn("button.btn-cancel", css)
+        self.assertIn("#1f8f4e", css)
+
 class PlatformFlowPanelTests(unittest.TestCase):
     """面板「最近决策轨迹」正文与平台流水同步、可增删改（2026-12-16）。"""
 

@@ -1109,31 +1109,39 @@
 
   var FLOW_UI_KEY = "pmind.flow.ui.v1";
 
-  function loadFlowUiPrefs() {
+  async function loadFlowUiPrefs() {
+    // 先读本地（快），再以服务端为准（iframe 里 localStorage 可能不可用/不持久）
     try {
       var raw = window.localStorage.getItem(FLOW_UI_KEY);
-      if (!raw) return;
-      var prefs = JSON.parse(raw);
-      if (prefs && typeof prefs === "object") {
-        if (prefs.flowOrder === "desc" || prefs.flowOrder === "asc") view.ui.flowOrder = prefs.flowOrder;
-        view.ui.collapsedUser = !!prefs.collapsedUser;
-        view.ui.collapsedAssistant = !!prefs.collapsedAssistant;
-        view.ui.collapsedTools = !!prefs.collapsedTools;
-      }
-    } catch (error) { /* localStorage 不可用就保持默认 */ }
+      if (raw) applyFlowUiPrefs(JSON.parse(raw));
+    } catch (error) { /* 忽略 */ }
+    try {
+      var res = await apiGet("flow/ui", {});
+      if (res && res.prefs) applyFlowUiPrefs(res.prefs);
+    } catch (error) { /* 桥接未就绪时退回本地值 */ }
+    updateFlowButtonLabels();
+  }
+
+  function applyFlowUiPrefs(prefs) {
+    if (!prefs || typeof prefs !== "object") return;
+    if (prefs.flowOrder === "desc" || prefs.flowOrder === "asc") view.ui.flowOrder = prefs.flowOrder;
+    if ("collapsedUser" in prefs) view.ui.collapsedUser = !!prefs.collapsedUser;
+    if ("collapsedAssistant" in prefs) view.ui.collapsedAssistant = !!prefs.collapsedAssistant;
+    if ("collapsedTools" in prefs) view.ui.collapsedTools = !!prefs.collapsedTools;
   }
 
   function saveFlowUiPrefs() {
+    var payload = {
+      flowOrder: view.ui.flowOrder,
+      collapsedUser: !!view.ui.collapsedUser,
+      collapsedAssistant: !!view.ui.collapsedAssistant,
+      collapsedTools: !!view.ui.collapsedTools,
+    };
     try {
-      window.localStorage.setItem(
-        FLOW_UI_KEY,
-        JSON.stringify({
-          flowOrder: view.ui.flowOrder,
-          collapsedUser: !!view.ui.collapsedUser,
-          collapsedAssistant: !!view.ui.collapsedAssistant,
-          collapsedTools: !!view.ui.collapsedTools,
-        })
-      );
+      window.localStorage.setItem(FLOW_UI_KEY, JSON.stringify(payload));
+    } catch (error) { /* 忽略 */ }
+    try {
+      apiPost("flow/ui/save", payload).catch(function () {});
     } catch (error) { /* 忽略 */ }
   }
 
@@ -1926,7 +1934,6 @@
   }
 
   async function start() {
-    loadFlowUiPrefs();
     bindEvents();
     bindHints();
     bindOutbound();
@@ -1948,6 +1955,7 @@
         /* 上下文拿不到也继续 */
       }
     }
+    await loadFlowUiPrefs();
     await load();
     if (view.timer) window.clearInterval(view.timer);
     view.timer = window.setInterval(tickCountdown, 1000);
