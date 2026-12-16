@@ -139,6 +139,17 @@
           </select>
         </label>
         <label class="field">
+          <span>回复标记兜底记账</span>
+          <select id="cfg-reply-fallback">
+            <option value="true">开（发送确认迟迟没来就按暂存补记）</option>
+            <option value="false">关（只认 after_message_sent 正常记账）</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>兜底等待秒数（10–1800）</span>
+          <input id="cfg-reply-fallback-delay" type="number" min="10" max="1800" step="10" />
+        </label>
+        <label class="field">
           <span>记忆写入方式</span>
           <select id="cfg-mem-mode">
             <option value="tool">tool（调 memorize）</option>

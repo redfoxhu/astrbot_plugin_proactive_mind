@@ -1575,6 +1575,53 @@ class HobbyMergeToggleTests(unittest.TestCase):
         self.assertIn("merge_hobby_topic_into_dialogue", schema["mind"]["items"])
 
 
+class ReplyFallbackConfigTests(unittest.TestCase):
+    """回复标记兜底记账：可配置延时 + 开关（2026-12-16）。"""
+
+    def test_defaults(self) -> None:
+        from core.settings import DEFAULTS
+
+        self.assertIn("reply_fallback_record", DEFAULTS["mind"])
+        self.assertTrue(DEFAULTS["mind"]["reply_fallback_record"])
+        self.assertEqual(DEFAULTS["mind"]["reply_fallback_delay_seconds"], 120)
+
+    def test_settings_bounds(self) -> None:
+        from core.settings import Settings
+
+        class Cfg(dict):
+            pass
+
+        s = Settings(Cfg({"mind": {"reply_fallback_record": False, "reply_fallback_delay_seconds": 5}}))
+        self.assertFalse(s.reply_fallback_record)
+        self.assertEqual(s.reply_fallback_delay_seconds, 10)   # clamp 下限
+        s2 = Settings(Cfg({"mind": {"reply_fallback_delay_seconds": 99999}}))
+        self.assertEqual(s2.reply_fallback_delay_seconds, 1800)  # clamp 上限
+        s3 = Settings(Cfg({"mind": {}}))
+        self.assertTrue(s3.reply_fallback_record)
+        self.assertEqual(s3.reply_fallback_delay_seconds, 120)
+
+    def test_main_uses_settings(self) -> None:
+        src = (PLUGIN_ROOT / "main.py").read_text(encoding="utf-8")
+        body = src.split("async def _fallback_record", 1)[1].split("async def ", 1)[0]
+        self.assertIn("self.settings.reply_fallback_delay_seconds", body)
+        self.assertNotIn("asyncio.sleep(15)", body)
+        stash = src.split("def _stash_pending_reply", 1)[1].split("async def _fallback_record", 1)[0]
+        self.assertIn("self.settings.reply_fallback_record", stash)
+
+    def test_panel_and_schema(self) -> None:
+        html = (PLUGIN_ROOT / "pages" / "mind" / "index.html").read_text(encoding="utf-8")
+        for needle in ('id="cfg-reply-fallback"', 'id="cfg-reply-fallback-delay"'):
+            self.assertIn(needle, html)
+        js = (PLUGIN_ROOT / "pages" / "mind" / "app.js").read_text(encoding="utf-8")
+        self.assertIn('"mind.reply_fallback_record"', js)
+        self.assertIn('"mind.reply_fallback_delay_seconds"', js)
+        api = (PLUGIN_ROOT / "core" / "webapi.py").read_text(encoding="utf-8")
+        self.assertIn('"mind.reply_fallback_delay_seconds"', api)
+        schema = json.loads((PLUGIN_ROOT / "_conf_schema.json").read_text(encoding="utf-8-sig"))
+        self.assertIn("reply_fallback_record", schema["mind"]["items"])
+        self.assertEqual(schema["mind"]["items"]["reply_fallback_delay_seconds"]["default"], 120)
+
+
 class EmptyReplyRescueTests(unittest.TestCase):
     """provider 返回空正文（全进 reasoning）时的兜底（2026-12-12）。"""
 

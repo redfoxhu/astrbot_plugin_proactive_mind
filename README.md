@@ -3,7 +3,7 @@
 让 AstrBot 的机器人**自己决定**要不要主动、什么时候再醒、醒了之后干什么、要不要说话。
 v0.5 起按 **对话 / 爱好 / 临时** 三类作业管理节奏，一轮决策只在**同一个上下文**里注入一次人格、一次流水。
 
-- 插件名：`astrbot_plugin_proactive_mind`　版本：`0.12.3`
+- 插件名：`astrbot_plugin_proactive_mind`　版本：`0.12.4`
 - 适配：AstrBot `>= 4.24.0, < 5`（4.29.4 实机验证）
 - 依赖：无第三方包
 
@@ -141,6 +141,10 @@ python -m compileall -q .
 ---
 
 ## 更新日志
+
+### 0.12.4
+
+- 回复标记兜底记账：等待时间从写死的 15 秒改为可配置 `mind.reply_fallback_delay_seconds`（10–1800，默认 120 秒）；新增开关 `mind.reply_fallback_record`（默认开，关掉则整个兜底不启用）。避免工具循环或 QQ 发送慢时抢在正常 `after_message_sent` 记账之前导致同轮记两次。
 
 ### 0.12.3
 

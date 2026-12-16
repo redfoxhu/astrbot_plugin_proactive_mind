@@ -162,6 +162,9 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         # provider 返回空正文（全花在 reasoning）时，用同一轮上下文再请求一次
         "empty_reply_rescue": True,
         "empty_reply_rescue_attempts": 2,
+        # 回复标记兜底记账：发送确认迟迟没来（含工具循环/发送慢）时，多少秒后按暂存补记
+        "reply_fallback_record": True,
+        "reply_fallback_delay_seconds": 120,
         "max_tool_calls": 3,
         "single_request": False,
         "catalog_max_entries": 24,
@@ -935,6 +938,16 @@ class Settings:
     @property
     def llm_timeout_seconds(self) -> int:
         return as_int(self.raw("mind", "llm_timeout_seconds"), 90, 10, 300)
+
+    @property
+    def reply_fallback_record(self) -> bool:
+        """回复标记兜底记账开关（默认开）。"""
+        return as_bool(self.raw("mind", "reply_fallback_record"), True)
+
+    @property
+    def reply_fallback_delay_seconds(self) -> int:
+        """兜底记账等待秒数：发送确认（after_message_sent）这么久还没来才补记（10–1800，默认 120）。"""
+        return as_int(self.raw("mind", "reply_fallback_delay_seconds"), 120, 10, 1800)
 
     @property
     def max_tool_calls(self) -> int:

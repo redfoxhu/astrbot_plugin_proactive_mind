@@ -47,7 +47,7 @@ from .core.tools import (
 )
 
 PLUGIN_NAME = "astrbot_plugin_proactive_mind"
-PLUGIN_VERSION = "0.12.3"
+PLUGIN_VERSION = "0.12.4"
 
 _BV_RE = links.BV_RE
 
@@ -858,8 +858,11 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
 
         为什么需要：视频插件的 clean_video_delivery 会把整条回复清空，
         消息就不会真的发出去 → after_message_sent 永不触发 → 标记丢了。
+        开关 mind.reply_fallback_record 关掉时整个不启用。
         """
         with contextlib.suppress(Exception):
+            if not self.settings.reply_fallback_record:
+                return
             umo = str(event.unified_msg_origin or "")
             if not umo or not self.engine:
                 return
@@ -876,8 +879,13 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
             self._create_task(self._fallback_record(umo, kind, str(marker or "")))
 
     async def _fallback_record(self, umo: str, kind: str, marker: str) -> None:
-        """15 秒后检查：这轮如果还没记账（消息被清空/没发出去），就用暂存内容补记一次。"""
-        await asyncio.sleep(15)
+        """等一会儿再检查：发送确认（after_message_sent）迟迟没来才用暂存内容补记一次。
+
+        等待秒数可配（mind.reply_fallback_delay_seconds，默认 120）——太短的话
+        工具循环或 QQ 发送慢时会抢在正常记账之前，导致同一轮被记两次。
+        """
+        delay = max(10, int(self.settings.reply_fallback_delay_seconds))
+        await asyncio.sleep(delay)
         try:
             session = self.store.session(umo)
             pending = session.get("pending_reply") or {}

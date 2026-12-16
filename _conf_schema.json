@@ -665,6 +665,16 @@
         "type": "bool",
         "description": "（合并开启时生效）是否允许爱好轮的标记时间提前对话时间",
         "default": true
+      },
+      "reply_fallback_record": {
+        "type": "bool",
+        "description": "回复标记兜底记账：发送确认迟迟没来时，用暂存的回复+标记补记一次（防消息被清空/没发出去导致标记丢失）",
+        "default": true
+      },
+      "reply_fallback_delay_seconds": {
+        "type": "int",
+        "description": "兜底记账等待秒数（10–1800，默认 120）：after_message_sent 超过这么久还没来才补记",
+        "default": 120
       }
     }
   },
