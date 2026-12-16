@@ -787,95 +787,69 @@
       .join("");
   }
 
-  function renderTraces(data) {
-    var host = document.getElementById("traces");
-    var traces = data.traces || [];
-    if (!traces.length) {
-      host.innerHTML = '<div class="empty">还没有决策记录。</div>';
-      return;
-    }
-    host.innerHTML = traces
-      .map(function (trace) {
-        var kindLabel = { dialogue: "对话", hobby: "爱好", temp: "临时" }[trace.kind] || trace.kind || "-";
-        var actBadge = trace.act === true
-          ? '<span class="badge ok">行动</span>'
-          : trace.act === false
-          ? '<span class="badge">不打扰</span>'
-          : '<span class="badge warn">未判断</span>';
-        var sentBadge = trace.message_sent
-          ? '<span class="badge ok">' + (trace.message_source === "main_agent" ? "主 Agent 已回复" : "已发送") + "</span>"
-          : '<span class="badge">未发送</span>';
-        var stats = trace.context_stats || {};
-        var statsBadge = stats.requests
-          ? '<span class="badge">请求 ' + stats.requests + " 次 · 人格 " + (stats.persona_units || 0) +
-            " · 流水 " + (stats.flow_units || 0) + "</span>"
-          : "";
-        var repeatBadge = trace.looks_repeated
-          ? '<span class="badge warn" title="相似度 ' + (trace.reason_similarity || "") + '">疑似复读</span>'
-          : "";
-        var srcBadge =
-          trace.next_from === "cancelled"
-            ? '<span class="badge danger">作业已终止（未排程）</span>'
-            : trace.next_from === "reply_marker"
-            ? '<span class="badge ok">用她的标记</span>'
-            : trace.next_from === "reply_marker_think"
-            ? '<span class="badge ok">用思考块里的标记</span>'
-            : trace.next_from === "tool"
-            ? '<span class="badge ok">用工具设置</span>'
-            : trace.next_from === "random_fallback"
-            ? '<span class="badge">随机兜底</span>'
-            : "";
-        var steps = (trace.steps || []).map(function (step) {
-          var argText = "";
-          if (step.args && typeof step.args === "object") {
-            var parts = Object.keys(step.args).map(function (key) {
-              return key + "=" + step.args[key];
-            });
-            if (parts.length) {
-              argText = ' <span class="meta-inline">(' + esc(parts.join(", ").slice(0, 220)) + ")</span>";
-            }
-          }
-          return '<div class="meta">· ' + esc(step.tool) + argText + " " + (step.ok ? "成功" : "失败（" + esc(step.error || "") + "）") + "</div>";
-        }).join("");
-        var notes = (trace.warnings || []).concat(trace.errors || []);
-        var detail = notes.length
-          ? "<details><summary>告警 / 错误（" + notes.length + "）</summary><div class=\"meta\">" +
-            notes.map(esc).join("<br>") + "</div></details>"
-          : "";
-        return (
-          '<div class="trace"><div class="meta">' +
-          esc(formatTime(trace.started_at)) + " · " + esc(kindLabel) + " · " + esc(trace.trigger || "-") +
-          " · 流水 " + (trace.flow_count || 0) + " 条" +
-          (trace.memory_count ? " · 记忆 " + trace.memory_count + " 条" : "") +
-          "</div><div>" + actBadge + " " + sentBadge + " " + statsBadge + " " + repeatBadge +
-          srcBadge +
-          (trace.schedule_fallback && trace.next_from !== "cancelled" ? ' <span class="badge warn">随机兜底</span>' : "") +
-          (trace.schedule_blocked ? ' <span class="badge danger">' + esc(trace.schedule_blocked) + "</span>" : "") +
-          "</div>" +
-          (trace.reason ? '<div class="quote">判断：' + esc(trace.reason) + "</div>" : "") +
-          (trace.thought ? '<div class="quote">想法：' + esc(trace.thought) + "</div>" : "") +
-          (trace.message ? '<div class="quote">' + (trace.message_source === "main_agent" ? "回复（主 Agent）：" : "要说：") + esc(trace.message) + "</div>" : "") +
-          steps +
-          '<div class="meta">下次：' + esc(trace.next_wake_at ? formatTime(trace.next_wake_at) : "未安排") + "</div>" +
-          detail + "</div>"
-        );
-      })
-      .join("");
-  }
-
-  function isEditing() {
-    // 只有"正在输入"（文本框/时间选择器/多行文本）才阻止重绘；
-    // 点按钮后按钮自己会拿到焦点，不能再因此跳过渲染，否则点了没反应。
-    var active = document.activeElement;
-    if (!active || typeof active.closest !== "function") return false;
-    if (!active.closest("#sessions")) return false;
-    var tag = (active.tagName || "").toLowerCase();
-    if (tag === "textarea") return true;
-    if (tag === "input") {
-      var type = (active.type || "text").toLowerCase();
-      return type !== "button" && type !== "submit" && type !== "checkbox";
-    }
-    return false;
+  function traceHtml(trace) {
+    var kindLabel = { dialogue: "对话", hobby: "爱好", temp: "临时" }[trace.kind] || trace.kind || "-";
+    var actBadge = trace.act === true
+      ? '<span class="badge ok">行动</span>'
+      : trace.act === false
+      ? '<span class="badge">不打扰</span>'
+      : '<span class="badge warn">未判断</span>';
+    var sentBadge = trace.message_sent
+      ? '<span class="badge ok">' + (trace.message_source === "main_agent" ? "主 Agent 已回复" : "已发送") + "</span>"
+      : '<span class="badge">未发送</span>';
+    var stats = trace.context_stats || {};
+    var statsBadge = stats.requests
+      ? '<span class="badge">请求 ' + stats.requests + " 次 · 人格 " + (stats.persona_units || 0) +
+        " · 流水 " + (stats.flow_units || 0) + "</span>"
+      : "";
+    var repeatBadge = trace.looks_repeated
+      ? '<span class="badge warn" title="相似度 ' + (trace.reason_similarity || "") + '">疑似复读</span>'
+      : "";
+    var srcBadge =
+      trace.next_from === "cancelled"
+        ? '<span class="badge danger">作业已终止（未排程）</span>'
+        : trace.next_from === "reply_marker"
+        ? '<span class="badge ok">用她的标记</span>'
+        : trace.next_from === "reply_marker_think"
+        ? '<span class="badge ok">用思考块里的标记</span>'
+        : trace.next_from === "tool"
+        ? '<span class="badge ok">用工具设置</span>'
+        : trace.next_from === "random_fallback"
+        ? '<span class="badge">随机兜底</span>'
+        : "";
+    var steps = (trace.steps || []).map(function (step) {
+      var argText = "";
+      if (step.args && typeof step.args === "object") {
+        var parts = Object.keys(step.args).map(function (key) {
+          return key + "=" + step.args[key];
+        });
+        if (parts.length) {
+          argText = ' <span class="meta-inline">(' + esc(parts.join(", ").slice(0, 220)) + ")</span>";
+        }
+      }
+      return '<div class="meta">· ' + esc(step.tool) + argText + " " + (step.ok ? "成功" : "失败（" + esc(step.error || "") + "）");
+    }).join("");
+    var notes = (trace.warnings || []).concat(trace.errors || []);
+    var detail = notes.length
+      ? "<details><summary>告警 / 错误（" + notes.length + "）</summary><div class=\"meta\">" +
+        notes.map(esc).join("<br>") + "</div></details>"
+      : "";
+    return (
+      '<div class="trace trace-inline"><div class="meta">' +
+      esc(formatTime(trace.started_at)) + " · " + esc(kindLabel) + " · " + esc(trace.trigger || "-") +
+      " · 流水 " + (trace.flow_count || 0) + " 条" +
+      (trace.memory_count ? " · 记忆 " + trace.memory_count + " 条" : "") +
+      "</div><div>" + actBadge + " " + sentBadge + " " + statsBadge + " " + repeatBadge + srcBadge +
+      (trace.schedule_fallback && trace.next_from !== "cancelled" ? ' <span class="badge warn">随机兜底</span>' : "") +
+      (trace.schedule_blocked ? ' <span class="badge danger">' + esc(trace.schedule_blocked) + "</span>" : "") +
+      "</div>" +
+      (trace.reason ? '<div class="quote">判断：' + esc(trace.reason) + "</div>" : "") +
+      (trace.thought ? '<div class="quote">想法：' + esc(trace.thought) + "</div>" : "") +
+      (trace.message ? '<div class="quote">' + (trace.message_source === "main_agent" ? "回复（主 Agent）：" : "要说：") + esc(trace.message) + "</div>" : "") +
+      steps +
+      '<div class="meta">下次：' + esc(trace.next_wake_at ? formatTime(trace.next_wake_at) : "未安排") + "</div>" +
+      detail + "</div>"
+    );
   }
 
   function tickCountdown() {
@@ -892,6 +866,11 @@
 
   /* ---------------- 平台流水（可编辑，与 AstrBot 当前对话同步） ---------------- */
   view.flow = { loaded: false, dirty: false, umo: "", cid: "", title: "", items: [], signature: "" };
+  view.traces = [];
+  view.ui = view.ui || {};
+  view.ui.flowOrder = "asc";          // asc 正序 / desc 倒序
+  view.ui.collapsedUser = false;
+  view.ui.collapsedAssistant = false;
   var FLOW_ROLES = ["user", "assistant", "tool"];
 
   function flowRoleLabel(role) {
@@ -999,6 +978,104 @@
     return out.filter(function (m) { return String(m.text || "").trim(); });
   }
 
+  function normFlowText(value) {
+    return String(value || "")
+      .replace(/\[\[pmind_next:[^\]]*\]\]/g, "")
+      .replace(/\[MSG_ID:[^\]]*\]/g, "")
+      .replace(/[^\w\u4e00-\u9fff]+/g, "");
+  }
+
+  function bigramDice(a, b) {
+    if (!a || !b) return 0;
+    if (a === b) return 1;
+    if (a.length < 2 || b.length < 2) return 0;
+    var map = new Map();
+    for (var i = 0; i < a.length - 1; i++) {
+      var g = a.slice(i, i + 2);
+      map.set(g, (map.get(g) || 0) + 1);
+    }
+    var hit = 0;
+    for (var j = 0; j < b.length - 1; j++) {
+      var g2 = b.slice(j, j + 2);
+      var c = map.get(g2) || 0;
+      if (c > 0) { hit++; map.set(g2, c - 1); }
+    }
+    return (2 * hit) / (a.length - 1 + (b.length - 1));
+  }
+
+  /* 把决策轨迹合并进平台流水的对应位置：按 trace.message 与 assistant 消息正文匹配；
+     匹配不上的（例如没有回复的兜底记录）按时间插到最近的锚点消息后面。 */
+  function buildFlowNodes() {
+    var items = view.flow.items || [];
+    var traces = view.traces || [];
+    var nodes = items.map(function (m, i) {
+      return {
+        kind: "msg",
+        index: i,
+        role: normalizeFlowRole(m.role) || "user",
+        text: String(m.text || ""),
+        traces: [],
+        time: 0,
+      };
+    });
+    var stray = [];
+    traces.forEach(function (trace) {
+      var tText = normFlowText(trace.message || "");
+      var tTime = Date.parse(trace.started_at || "") || 0;
+      var bestIdx = -1;
+      var bestScore = 0;
+      if (tText) {
+        for (var i = 0; i < items.length; i++) {
+          if (normalizeFlowRole(items[i].role) !== "assistant") continue;
+          var mText = normFlowText(items[i].text);
+          if (!mText) continue;
+          var score;
+          if (mText === tText) score = 2;
+          else if (mText.length >= 16 && tText.length >= 16 &&
+            (mText.indexOf(tText) >= 0 || tText.indexOf(mText) >= 0)) score = 1.5;
+          else score = bigramDice(mText, tText);
+          if (score > bestScore) { bestScore = score; bestIdx = i; }
+        }
+      }
+      if (bestIdx >= 0 && bestScore >= 0.8) {
+        nodes[bestIdx].traces.push(trace);
+        if (tTime && (!nodes[bestIdx].time || tTime < nodes[bestIdx].time)) nodes[bestIdx].time = tTime;
+      } else {
+        stray.push({ kind: "trace", trace: trace, time: tTime });
+      }
+    });
+    if (!stray.length) return nodes;
+    var anchored = nodes.some(function (n) { return n.time > 0; });
+    stray.sort(function (a, b) { return (a.time || 0) - (b.time || 0); });
+    var buckets = nodes.map(function () { return []; });
+    var tail = [];
+    stray.forEach(function (st) {
+      if (!anchored || !st.time) { tail.push(st); return; }
+      var pos = 0;
+      for (var i = 0; i < nodes.length; i++) {
+        if (nodes[i].time && nodes[i].time <= st.time) pos = i + 1;
+      }
+      if (pos >= nodes.length) tail.push(st);
+      else buckets[pos].push(st);
+    });
+    var out = [];
+    nodes.forEach(function (n, i) {
+      buckets[i].forEach(function (st) { out.push(st); });
+      out.push(n);
+    });
+    tail.forEach(function (st) { out.push(st); });
+    return out;
+  }
+
+  function updateFlowButtonLabels() {
+    var orderBtn = document.getElementById("btn-flow-order");
+    if (orderBtn) orderBtn.textContent = view.ui.flowOrder === "desc" ? "切换为正序" : "切换为倒序";
+    var u = document.getElementById("btn-flow-collapse-user");
+    if (u) u.textContent = view.ui.collapsedUser ? "展开所有用户消息" : "折叠所有用户消息";
+    var a = document.getElementById("btn-flow-collapse-assistant");
+    if (a) a.textContent = view.ui.collapsedAssistant ? "展开所有助手消息" : "折叠所有助手消息";
+  }
+
   async function loadPlatformFlow(force) {
     var host = document.getElementById("platform-flow");
     if (!host) return;
@@ -1008,7 +1085,9 @@
       var items = (data.items || []).map(function (m) {
         return { role: m.role || "user", text: String(m.text || "") };
       });
-      var sig = flowSignature(items);
+      var traces = (view.data && view.data.traces) || [];
+      var traceSig = traces.map(function (t) { return t.trace_id || t.started_at || ""; }).join(",");
+      var sig = flowSignature(items) + "\u0003" + traceSig;
       // 正在编辑 / 焦点在流水区 / 内容没变：不重绘（避免冲掉输入和滚动位置）
       if (!force && (view.flow.dirty || host.contains(document.activeElement) || sig === view.flow.signature)) {
         return;
@@ -1017,6 +1096,7 @@
       view.flow.cid = data.cid || "";
       view.flow.title = data.title || "";
       view.flow.items = items;
+      view.traces = traces;
       view.flow.signature = sig;
       view.flow.loaded = true;
       view.flow.dirty = false;
@@ -1042,36 +1122,56 @@
     var host = document.getElementById("platform-flow");
     if (!host) return;
     var items = view.flow.items || [];
+    var nodes = buildFlowNodes();
     var meta = document.getElementById("flow-meta");
     if (meta) {
       meta.textContent =
-        "平台流水（可编辑）：" +
+        "最近决策轨迹 · 平台流水（可编辑）：" +
         (view.flow.title ? "「" + view.flow.title + "」　" : "") +
         (view.flow.cid ? "cid " + view.flow.cid.slice(0, 8) + "　" : "") +
-        items.length + " 条" + (view.flow.dirty ? "（有未保存修改）" : "");
+        items.length + " 条消息 · 决策 " + (view.traces || []).length + " 条" +
+        (view.flow.dirty ? "（有未保存修改）" : "");
     }
-    var html = flowFeedHtml(0, "＋ 投喂区：在第 1 条之前插入");
-    items.forEach(function (item, index) {
-      var role = normalizeFlowRole(item.role) || "user";
+    var desc = view.ui.flowOrder === "desc";
+    var seq = nodes.slice();
+    if (desc) seq.reverse();
+    var html = "";
+    if (!desc) html += flowFeedHtml(0, "＋ 投喂区：在第 1 条之前插入");
+    seq.forEach(function (node) {
+      if (node.kind === "trace") {
+        html += '<div class="flow-node trace-node">' + traceHtml(node.trace) + "</div>";
+        return;
+      }
+      var index = node.index;
+      var role = node.role;
+      var collapsed = role === "user" ? view.ui.collapsedUser : (role === "assistant" ? view.ui.collapsedAssistant : false);
       var opts = FLOW_ROLES.map(function (r) {
         return '<option value="' + r + '"' + (r === role ? " selected" : "") + ">" + esc(flowRoleLabel(r)) + "</option>";
       }).join("");
       html +=
+        '<div class="flow-node">' +
         '<div class="flow-msg role-' + esc(role) + '" data-index="' + index + '">' +
         '<div class="flow-msg-head">' +
         '<span class="badge">#' + (index + 1) + " " + esc(flowRoleLabel(role)) + "</span>" +
         '<select class="flow-role" data-index="' + index + '">' + opts + "</select>" +
         '<button class="ghost" data-flow-act="delete" data-index="' + index + '">删除</button>' +
         "</div>" +
-        '<textarea class="flow-text" rows="3" data-index="' + index + '">' + esc(item.text || "") + "</textarea>" +
-        "</div>" +
+        '<div class="flow-body"' + (collapsed ? ' style="display:none"' : "") + '>' +
+        '<textarea class="flow-text" rows="3" data-index="' + index + '">' + esc(node.text) + "</textarea>" +
+        "</div></div>";
+      if (node.traces && node.traces.length) {
+        html += '<div class="flow-traces">' + node.traces.map(traceHtml).join("") + "</div>";
+      }
+      html += "</div>" +
         flowFeedHtml(index + 1, "＋ 投喂区：在第 " + (index + 1) + " 条之后 / 第 " + (index + 2) + " 条之前插入");
     });
-    if (!items.length) {
+    if (desc) html += flowFeedHtml(0, "＋ 投喂区：在第 1 条之前插入");
+    if (!items.length && !(view.traces || []).length) {
       html = flowFeedHtml(0, "＋ 投喂区（当前没有消息，直接插入新消息）");
     }
     host.innerHTML = html;
     bindPlatformFlow();
+    updateFlowButtonLabels();
   }
 
   function flowInsertAt(pos, messages) {
@@ -1200,6 +1300,9 @@
   function bindPlatformFlowButtons() {
     var save = document.getElementById("btn-flow-save");
     var reload = document.getElementById("btn-flow-reload");
+    var orderBtn = document.getElementById("btn-flow-order");
+    var collapseUser = document.getElementById("btn-flow-collapse-user");
+    var collapseAssistant = document.getElementById("btn-flow-collapse-assistant");
     if (save) save.addEventListener("click", savePlatformFlow);
     if (reload) {
       reload.addEventListener("click", function () {
@@ -1207,6 +1310,25 @@
         loadPlatformFlow(true);
       });
     }
+    if (orderBtn) {
+      orderBtn.addEventListener("click", function () {
+        view.ui.flowOrder = view.ui.flowOrder === "desc" ? "asc" : "desc";
+        renderPlatformFlow();
+      });
+    }
+    if (collapseUser) {
+      collapseUser.addEventListener("click", function () {
+        view.ui.collapsedUser = !view.ui.collapsedUser;
+        renderPlatformFlow();
+      });
+    }
+    if (collapseAssistant) {
+      collapseAssistant.addEventListener("click", function () {
+        view.ui.collapsedAssistant = !view.ui.collapsedAssistant;
+        renderPlatformFlow();
+      });
+    }
+    updateFlowButtonLabels();
   }
 
   async function load() {
@@ -1227,8 +1349,10 @@
         ["最近记忆", function () { renderMemories(data); }],
         ["提示词", function () { renderHints(data); }],
         ["出站处理", function () { renderOutbound(data); }],
-        ["轨迹", function () { renderTraces(data); }],
-        ["平台流水", function () { loadPlatformFlow(false); }],
+        ["平台流水", function () {
+          view.traces = data.traces || [];
+          loadPlatformFlow(false);
+        }],
       ].forEach(function (item) {
         try {
           item[1]();

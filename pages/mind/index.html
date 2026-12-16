@@ -252,6 +252,9 @@
       <div class="flow-head">
         <span class="meta" id="flow-meta">平台流水（可编辑）：正在读取…</span>
         <span class="actions">
+          <button class="ghost" id="btn-flow-order">切换为倒序</button>
+          <button class="ghost" id="btn-flow-collapse-user">折叠所有用户消息</button>
+          <button class="ghost" id="btn-flow-collapse-assistant">折叠所有助手消息</button>
           <button class="primary" id="btn-flow-save">保存到平台流水</button>
           <button class="ghost" id="btn-flow-reload">重新读取</button>
         </span>
@@ -260,8 +263,7 @@
         支持粘贴 conversations.db 的 messages 表多行记录（自动转成消息）。</div>
       <div id="platform-flow"><div class="empty">正在读取…</div></div>
     </div>
-    <h3 class="flow-subtitle">决策轨迹（只读）</h3>
-    <div id="traces"><div class="empty">正在读取…</div></div>
+
 
     <div id="toast"></div>
     <script src="/api/plugin/page/bridge-sdk.js"></script>

@@ -1383,6 +1383,8 @@ class MergeTopicDiffTests(unittest.TestCase):
         self.assertIn("话题合并：新增", src)
 
 
+
+
 class PlatformFlowPanelTests(unittest.TestCase):
     """面板「最近决策轨迹」正文与平台流水同步、可增删改（2026-12-16）。"""
 
@@ -1424,6 +1426,25 @@ class PlatformFlowPanelTests(unittest.TestCase):
         ):
             self.assertIn(needle, js)
 
+
+
+    def test_order_and_collapse_buttons(self) -> None:
+        html = (PLUGIN_ROOT / "pages" / "mind" / "index.html").read_text(encoding="utf-8")
+        for needle in ('id="btn-flow-order"', 'id="btn-flow-collapse-user"', 'id="btn-flow-collapse-assistant"'):
+            self.assertIn(needle, html)
+        js = (PLUGIN_ROOT / "pages" / "mind" / "app.js").read_text(encoding="utf-8")
+        for needle in ("view.ui.flowOrder", "view.ui.collapsedUser", "view.ui.collapsedAssistant", "updateFlowButtonLabels"):
+            self.assertIn(needle, js)
+
+    def test_traces_merged_inline(self) -> None:
+        html = (PLUGIN_ROOT / "pages" / "mind" / "index.html").read_text(encoding="utf-8")
+        self.assertNotIn('id="traces"', html)          # 独立的只读轨迹区已去掉
+        js = (PLUGIN_ROOT / "pages" / "mind" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("function traceHtml", js)
+        self.assertIn("function buildFlowNodes", js)
+        self.assertNotIn("renderTraces", js)
+        self.assertIn('node.kind === "trace"', js)
+        self.assertIn("node.traces.map(traceHtml)", js)
 
 class SdLookGatingTests(unittest.TestCase):
     """关闭「看自己生成的图」后，sd_look 不该暴露（2026-12-15）。"""

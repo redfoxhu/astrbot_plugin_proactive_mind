@@ -677,3 +677,8 @@ details.fold .badge.fail { color: #c62828; border-color: #c62828; }
 .flow-msg-head { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; flex-wrap: wrap; }
 .flow-text { width: 100%; resize: vertical; min-height: 44px; font-family: inherit; line-height: 1.5; }
 .flow-subtitle { margin-top: 14px; font-size: 14px; opacity: .8; }
+.flow-node { margin-bottom: 4px; }
+.flow-body { margin-top: 4px; }
+.flow-traces { margin: 4px 0 6px 10px; padding-left: 8px; border-left: 2px solid rgba(255,255,255,.12); }
+.trace.trace-inline { margin: 4px 0; padding: 4px 6px; border-radius: 6px; background: rgba(255,255,255,.025); }
+.flow-node.trace-node { margin: 6px 0; }
