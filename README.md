@@ -3,7 +3,7 @@
 让 AstrBot 的机器人**自己决定**要不要主动、什么时候再醒、醒了之后干什么、要不要说话。
 v0.5 起按 **对话 / 爱好 / 临时** 三类作业管理节奏，一轮决策只在**同一个上下文**里注入一次人格、一次流水。
 
-- 插件名：`astrbot_plugin_proactive_mind`　版本：`0.13.0`
+- 插件名：`astrbot_plugin_proactive_mind`　版本：`0.13.1`
 - 适配：AstrBot `>= 4.24.0, < 5`（4.29.4 实机验证）
 - 依赖：无第三方包
 
@@ -141,6 +141,11 @@ python -m compileall -q .
 ---
 
 ## 更新日志
+
+### 0.13.1
+
+- 主 Agent 轮次也采集工具步骤：新增 `on_using_llm_tool` / `on_llm_tool_respond` 钩子，把每次工具调用的名称、参数、成功/失败和错误写入 event extras；记账（含兜底、续段、用户消息记录模式）时写进 trace.steps，面板「最近决策轨迹」能看到成功/失败（平台超时未返回的工具会标为失败：未返回结果）。
+- 说明：AstrBot 默认 `agent.config.misc.tool_call_timeout = 120` 秒，生图慢时会被平台在 120 秒掐断（插件 HTTP 超时是 900 秒）；本轮已把该配置调到 300 秒。
 
 ### 0.13.0
 

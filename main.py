@@ -47,7 +47,7 @@ from .core.tools import (
 )
 
 PLUGIN_NAME = "astrbot_plugin_proactive_mind"
-PLUGIN_VERSION = "0.13.0"
+PLUGIN_VERSION = "0.13.1"
 
 _BV_RE = links.BV_RE
 
@@ -874,6 +874,7 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
                 "marker": str(marker or "")[:300],
                 "kind": kind,
                 "from_think": bool(from_think),
+                "steps": self._collect_tool_steps(event),
                 "at": timeutil.now_iso(self.scheduler.tz),
             }
             self._create_task(self._fallback_record(umo, kind, str(marker or "")))
@@ -905,6 +906,7 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
                 marker=str(pending.get("marker") or ""),
                 note="回复被清空时的兜底记账",
                 marker_from_think=bool(pending.get("from_think")),
+                steps=list(pending.get("steps") or []),
             )
             session["pending_reply"] = None
             session["wake_recorded_id"] = wake_id
@@ -912,6 +914,51 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
             self.log.info("[proactive_mind] 兜底记账完成（原消息未发出去）")
         except Exception as exc:  # pragma: no cover
             self.log.warning(f"[proactive_mind] 兜底记账失败 {umo}: {exc}")
+
+    @filter.on_using_llm_tool()
+    async def capture_main_agent_tool_start(self, event, tool, tool_args) -> None:
+        """主 Agent 调工具前：把步骤记到 event.extra，记账时写进决策轨迹。"""
+        with contextlib.suppress(Exception):
+            steps = event.get_extra("pmind_tool_steps")
+            if not isinstance(steps, list):
+                steps = []
+            steps.append(
+                {
+                    "tool": str(getattr(tool, "name", "") or ""),
+                    "ok": None,
+                    "error": None,
+                    "args": self._brief_tool_args(tool_args or {}),
+                    "result_preview": "",
+                }
+            )
+            event.set_extra("pmind_tool_steps", steps[:20])
+
+    @filter.on_llm_tool_respond()
+    async def capture_main_agent_tool_result(self, event, tool, tool_args, tool_result) -> None:
+        """主 Agent 工具返回后：补上成功/失败与结果预览。超时被打断时这里可能不会被调用，由记账阶段兜底标失败。"""
+        with contextlib.suppress(Exception):
+            steps = event.get_extra("pmind_tool_steps")
+            if not isinstance(steps, list):
+                steps = []
+            name = str(getattr(tool, "name", "") or "")
+            target = None
+            for step in reversed(steps):
+                if isinstance(step, dict) and step.get("tool") == name and step.get("ok") is None:
+                    target = step
+                    break
+            if target is None:
+                target = {
+                    "tool": name,
+                    "args": self._brief_tool_args(tool_args or {}),
+                    "result_preview": "",
+                }
+                steps.append(target)
+            text = self._tool_result_text(tool_result)
+            is_error = bool(getattr(tool_result, "isError", False)) or text.lstrip().lower().startswith("error:")
+            target["ok"] = not is_error
+            target["error"] = text[:300] if is_error else None
+            target["result_preview"] = text[:300]
+            event.set_extra("pmind_tool_steps", steps[:20])
 
     @filter.on_llm_response(priority=100)
     async def strip_next_marker_on_response(self, event: AstrMessageEvent, resp) -> None:
@@ -1132,6 +1179,7 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
                                     marker_from_think=bool(
                                         event.get_extra("pmind_next_from_think")
                                     ),
+                                    steps=self._collect_tool_steps(event),
                                 )
                         return
                     # 本轮没有新标记：把上上轮残留的话题清掉，别让旧话题继续冒充"下次要做的"
@@ -1174,6 +1222,7 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
                             temp_id=wake_extra.get("temp_id") or None,
                             note="主 Agent 到点发言后记账",
                             marker_from_think=marker_from_think,
+                            steps=self._collect_tool_steps(event),
                         )
                     # 正常记账成功：清掉兜底暂存，避免 15 秒后重复记一次
                     session_now["pending_reply"] = None
@@ -1225,6 +1274,7 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
             record_only=(mode == "record_only"),
             next_at_hint=next_hint,
             main_reply_text=self._sent_text(event),
+            tool_steps=self._collect_tool_steps(event),
         )
 
     @staticmethod
@@ -1297,6 +1347,61 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
             f"（{timeutil.iso(when)}，窗口 {'不限' if window == 0 else str(window // 60) + ' 分钟'}）；她这轮回复后会重排"
         )
 
+    @staticmethod
+    def _brief_tool_args(args: Any) -> dict[str, str]:
+        out: dict[str, str] = {}
+        try:
+            for key, value in (args or {}).items():
+                text = str(value)
+                out[str(key)] = text[:100] + ("…" if len(text) > 100 else "")
+                if len(out) >= 8:
+                    break
+        except Exception:
+            pass
+        return out
+
+    @staticmethod
+    def _tool_result_text(tool_result: Any) -> str:
+        if tool_result is None:
+            return ""
+        if isinstance(tool_result, str):
+            return tool_result
+        parts: list[str] = []
+        content = getattr(tool_result, "content", None)
+        if isinstance(content, (list, tuple)):
+            for item in content:
+                text = item.get("text") if isinstance(item, dict) else getattr(item, "text", None)
+                if text:
+                    parts.append(str(text))
+        return "".join(parts)
+
+    def _collect_tool_steps(self, event) -> list[dict[str, Any]]:
+        try:
+            raw = event.get_extra("pmind_tool_steps")
+        except Exception:
+            return []
+        if not isinstance(raw, list):
+            return []
+        steps: list[dict[str, Any]] = []
+        for item in raw[:20]:
+            if not isinstance(item, dict) or not item.get("tool"):
+                continue
+            ok = item.get("ok")
+            error = item.get("error")
+            if ok is None:
+                ok = False
+                error = error or "工具执行未返回结果（可能超时/被中断）"
+            steps.append(
+                {
+                    "tool": str(item.get("tool")),
+                    "ok": bool(ok),
+                    "error": str(error)[:300] if error else None,
+                    "args": item.get("args") if isinstance(item.get("args"), dict) else {},
+                    "result_preview": str(item.get("result_preview") or "")[:300],
+                }
+            )
+        return steps
+
     def _schedule_user_trigger(
         self,
         umo: str,
@@ -1304,6 +1409,7 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
         record_only: bool = False,
         next_at_hint: Any = None,
         main_reply_text: str = "",
+        tool_steps: list[dict[str, Any]] | None = None,
     ) -> None:
         existing = self._debounce.get(umo)
         if existing is not None and not existing.done():
@@ -1324,6 +1430,7 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
                     record_only=record_only,
                     next_at_hint=next_at_hint,
                     main_reply_text=main_reply_text,
+                    tool_steps=tool_steps,
                 )
                 self.store.session(umo)["agent_busy_at"] = None
                 await self._save_state()
@@ -1750,6 +1857,7 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
         record_only: bool = False,
         next_at_hint: Any = None,
         main_reply_text: str = "",
+        tool_steps: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any] | None:
         if self.engine is None:
             await self.ensure_initialized()
@@ -1766,6 +1874,7 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
             record_only=record_only,
             next_at_hint=next_at_hint,
             main_reply_text=main_reply_text,
+            tool_steps=tool_steps,
         )
         self._last_state_save = 0.0
         return trace

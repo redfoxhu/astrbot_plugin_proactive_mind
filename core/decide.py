@@ -193,6 +193,7 @@ class DecisionEngine:
         record_only: bool = False,
         next_at_hint: Any = None,
         main_reply_text: str = "",
+        tool_steps: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """跑一次周期，返回 trace。
 
@@ -221,6 +222,7 @@ class DecisionEngine:
                     record_only=record_only,
                     next_at_hint=next_at_hint,
                     main_reply_text=main_reply_text,
+                    tool_steps=tool_steps,
                 )
             except asyncio.CancelledError:
                 trace["errors"].append("cancelled")
@@ -266,6 +268,7 @@ class DecisionEngine:
         record_only: bool = False,
         next_at_hint: Any = None,
         main_reply_text: str = "",
+        tool_steps: list[dict[str, Any]] | None = None,
     ) -> None:
         settings = self.settings
         log = self.log
@@ -286,6 +289,8 @@ class DecisionEngine:
         # 只用回复里的 [[pmind_next:…]] 标记（或默认间隔）把对话节奏排下去。
         if record_only and kind == jobs_mod.KIND_DIALOGUE:
             trace["record_only"] = True
+            if tool_steps:
+                trace["steps"] = [dict(step) for step in tool_steps[:20]]
             session["last_gate"] = {"act": True}
             # 主 Agent 确实说了话：轨迹要如实记成"行动 / 已发送"，
             # 只是这句话不是插件发的（message_source=main_agent）。
@@ -1101,6 +1106,7 @@ class DecisionEngine:
         note: str = "",
         bypass_limit: bool = False,
         marker_from_think: bool = False,
+        steps: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """对话/临时 job 交给主 Agent 后，这里只记账：更新 job、清话题、写轨迹。
 
@@ -1117,6 +1123,7 @@ class DecisionEngine:
                 note=note,
                 bypass_limit=bypass_limit,
                 marker_from_think=marker_from_think,
+                steps=steps,
             )
 
     async def _record_main_agent_reply_locked(
@@ -1130,6 +1137,7 @@ class DecisionEngine:
         note: str,
         bypass_limit: bool,
         marker_from_think: bool = False,
+        steps: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         tz = self.tz()
         now = timeutil.now(tz)
@@ -1138,6 +1146,8 @@ class DecisionEngine:
         jobs = jobs_mod.ensure_jobs(session)
 
         trace["record_only"] = True
+        if steps:
+            trace["steps"] = [dict(step) for step in steps[:20]]
         trace["message_source"] = "main_agent"
         trace["act"] = True
         reply = (text or "").strip()

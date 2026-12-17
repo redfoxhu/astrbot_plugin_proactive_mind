@@ -3309,5 +3309,33 @@ class MarkerStripStageSwitchTests(unittest.TestCase):
         self.assertIn('"basic.marker_strip_stage"', js)
 
 
+class MainAgentToolStepsTests(unittest.TestCase):
+    """主 Agent 轮次的工具步骤要写进决策轨迹（失败可见）。"""
+
+    def test_hooks_and_plumbing(self) -> None:
+        m = (PLUGIN_ROOT / "main.py").read_text(encoding="utf-8")
+        self.assertIn("@filter.on_using_llm_tool()", m)
+        self.assertIn("@filter.on_llm_tool_respond()", m)
+        self.assertIn("def _collect_tool_steps(self, event)", m)
+        self.assertIn("工具执行未返回结果", m)
+        self.assertIn("steps=self._collect_tool_steps(event)", m)
+        self.assertIn('"steps": self._collect_tool_steps(event)', m)
+        self.assertIn("steps=tool_steps", m)
+        self.assertIn("def _brief_tool_args", m)
+        self.assertIn("def _tool_result_text", m)
+
+    def test_trace_steps_written(self) -> None:
+        d = (PLUGIN_ROOT / "core" / "decide.py").read_text(encoding="utf-8")
+        self.assertIn("tool_steps: list[dict[str, Any]] | None = None", d)
+        self.assertIn("steps: list[dict[str, Any]] | None = None", d)
+        self.assertIn('trace["steps"] = [dict(step) for step in steps[:20]]', d)
+        self.assertIn('trace["steps"] = [dict(step) for step in tool_steps[:20]]', d)
+        # 记账入口要接收并传下去
+        self.assertIn("steps=steps,", d)
+        # 主 Agent 正常记账调用方要传 steps
+        m = (PLUGIN_ROOT / "main.py").read_text(encoding="utf-8")
+        self.assertIn('steps=list(pending.get("steps") or [])', m)
+
+
 if __name__ == "__main__":
     unittest.main()
