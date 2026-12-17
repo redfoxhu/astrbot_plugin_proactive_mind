@@ -3,7 +3,7 @@
 让 AstrBot 的机器人**自己决定**要不要主动、什么时候再醒、醒了之后干什么、要不要说话。
 v0.5 起按 **对话 / 爱好 / 临时** 三类作业管理节奏，一轮决策只在**同一个上下文**里注入一次人格、一次流水。
 
-- 插件名：`astrbot_plugin_proactive_mind`　版本：`0.12.9`
+- 插件名：`astrbot_plugin_proactive_mind`　版本：`0.13.0`
 - 适配：AstrBot `>= 4.24.0, < 5`（4.29.4 实机验证）
 - 依赖：无第三方包
 
@@ -141,6 +141,13 @@ python -m compileall -q .
 ---
 
 ## 更新日志
+
+### 0.13.0
+
+- 新增开关 `basic.marker_strip_stage`（面板「全局设置 → 标记剥离阶段」）：
+  - `decorating_result`（默认）：`[[pmind_next:…]]` 只在 `on_decorating_result`（发送前）剥离，平台流水/历史保留标记（与 AstrBot 4.30.4 之前行为一致）；
+  - `llm_response`：模型响应时就剥离（更早更安全，但 AstrBot 4.30.5 起平台流水里不再有标记）。
+  - 两种模式下 `on_llm_response` 仍负责采集标记时间、写 event extra 与兜底暂存。
 
 ### 0.12.9
 

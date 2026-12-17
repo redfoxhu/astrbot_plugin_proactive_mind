@@ -3261,5 +3261,53 @@ class EchoTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(record["content"][0]["text"], "你好")
 
 
+class MarkerStripStageSwitchTests(unittest.TestCase):
+    """[[pmind_next]] 剥离阶段开关：on_llm_response / on_decorating_result。"""
+
+    def test_default_and_validation(self) -> None:
+        from core.settings import DEFAULTS, Settings
+
+        self.assertEqual(DEFAULTS["basic"]["marker_strip_stage"], "decorating_result")
+
+        class Cfg(dict):
+            pass
+
+        self.assertEqual(
+            Settings(Cfg({"basic": {"marker_strip_stage": "llm_response"}})).marker_strip_stage,
+            "llm_response",
+        )
+        self.assertEqual(
+            Settings(Cfg({"basic": {"marker_strip_stage": "bogus"}})).marker_strip_stage,
+            "decorating_result",
+        )
+
+    def test_hook_respects_switch(self) -> None:
+        src = (PLUGIN_ROOT / "main.py").read_text(encoding="utf-8")
+        body = src.split("async def strip_next_marker_on_response", 1)[1].split("def _log_pipeline_probe", 1)[0]
+        self.assertIn('self.settings.marker_strip_stage == "llm_response"', body)
+        self.assertIn("resp.completion_text = cleaned", body)
+        # 标记的 extra/stash 在任何模式都要采集
+        self.assertIn('event.set_extra("pmind_next_at", value)', body)
+        self.assertIn("_stash_pending_reply", body)
+        # 发送前那层仍然负责剥离
+        deco = src.split("async def strip_next_time_marker", 1)[1].split("async def after_message_sent", 1)[0]
+        self.assertIn("component.text = cleaned", deco)
+
+    def test_schema_webapi_and_panel(self) -> None:
+        import json
+
+        schema = json.loads((PLUGIN_ROOT / "_conf_schema.json").read_text(encoding="utf-8-sig"))
+        item = schema["basic"]["items"]["marker_strip_stage"]
+        self.assertEqual(item["options"], ["decorating_result", "llm_response"])
+        self.assertEqual(item["default"], "decorating_result")
+        api = (PLUGIN_ROOT / "core" / "webapi.py").read_text(encoding="utf-8")
+        self.assertIn('"basic.marker_strip_stage"', api)
+        self.assertIn('"marker_strip_stage": settings.marker_strip_stage', api)
+        html = (PLUGIN_ROOT / "pages" / "mind" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('id="cfg-marker-strip"', html)
+        js = (PLUGIN_ROOT / "pages" / "mind" / "app.js").read_text(encoding="utf-8")
+        self.assertIn('"basic.marker_strip_stage"', js)
+
+
 if __name__ == "__main__":
     unittest.main()

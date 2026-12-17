@@ -47,7 +47,7 @@ from .core.tools import (
 )
 
 PLUGIN_NAME = "astrbot_plugin_proactive_mind"
-PLUGIN_VERSION = "0.12.9"
+PLUGIN_VERSION = "0.13.0"
 
 _BV_RE = links.BV_RE
 
@@ -934,8 +934,13 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
             # 这里先把"文本 + 标记"存下来，15 秒后如果仍没记账，就自己补一次。
             self._stash_pending_reply(event, text, value, from_think=False)
         if cleaned != text:
-            with contextlib.suppress(Exception):
-                resp.completion_text = cleaned
+            if self.settings.marker_strip_stage == "llm_response":
+                with contextlib.suppress(Exception):
+                    resp.completion_text = cleaned
+            else:
+                # decorating_result 模式：正文保留标记，让 AstrBot 4.30.5+ 写入历史/平台流水的文本带标记；
+                # 发送前由 on_decorating_result 的 strip_next_time_marker 再剥掉。
+                self.log.debug("[proactive_mind] 标记保留在正文，待 on_decorating_result 剥离")
         if value:
             return
         # 正文里没有：读思考块（reasoning_content）兜底。

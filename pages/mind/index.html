@@ -132,6 +132,13 @@
           </select>
         </label>
         <label class="field">
+          <span>标记剥离阶段（[[pmind_next:…]]）</span>
+          <select id="cfg-marker-strip">
+            <option value="decorating_result">on_decorating_result（发送前才剥，平台流水保留标记）</option>
+            <option value="llm_response">on_llm_response（模型响应就剥，更安全）</option>
+          </select>
+        </label>
+        <label class="field">
           <span>爱好轮标记并进对话</span>
           <select id="cfg-hobby-merge">
             <option value="true">合并（保留旧话题，时间只许提前）</option>

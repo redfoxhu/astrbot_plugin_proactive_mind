@@ -44,6 +44,16 @@
         "type": "bool",
         "default": true
       },
+      "marker_strip_stage": {
+        "description": "[[pmind_next:…]] 在哪一步剥离（on_llm_response / on_decorating_result）",
+        "hint": "decorating_result=发送前才剥（平台流水/历史保留标记，和 4.30.4 之前一样，默认）；llm_response=模型响应就剥（更早更安全，但 AstrBot 4.30.5 起平台流水里不再有标记）。",
+        "type": "string",
+        "options": [
+          "decorating_result",
+          "llm_response"
+        ],
+        "default": "decorating_result"
+      },
       "aggregate_enabled": {
         "description": "连发消息合并成一条（只触发一次判断/回复）",
         "hint": "开启后，用户连发的文字/图片会在窗口内合并，窗口到期只回一次；关闭则每条各处理一次。",

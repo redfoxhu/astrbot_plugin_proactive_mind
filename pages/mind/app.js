@@ -163,6 +163,7 @@
     setValue("cfg-single", String(!!s.single_request));
     setValue("cfg-mem-mode", s.memory_mode || "tool");
     setValue("cfg-hobby-merge", String(!!s.merge_hobby_topic_into_dialogue));
+    setValue("cfg-marker-strip", s.marker_strip_stage || "decorating_result");
     setValue("cfg-reply-fallback", String(!!s.reply_fallback_record));
     setValue("cfg-reply-fallback-delay", s.reply_fallback_delay_seconds);
   }
@@ -1700,6 +1701,7 @@
         "temp.max_jobs": document.getElementById("cfg-temp-max").value,
         "mind.single_request": document.getElementById("cfg-single").value,
         "memory.mode": document.getElementById("cfg-mem-mode").value,
+        "basic.marker_strip_stage": document.getElementById("cfg-marker-strip").value,
         "mind.merge_hobby_topic_into_dialogue": document.getElementById("cfg-hobby-merge").value,
         "mind.reply_fallback_record": document.getElementById("cfg-reply-fallback").value,
         "mind.reply_fallback_delay_seconds": document.getElementById("cfg-reply-fallback-delay").value,

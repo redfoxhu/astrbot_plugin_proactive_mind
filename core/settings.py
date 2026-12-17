@@ -31,6 +31,10 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "trigger_on_user_message": True,
         "user_message_mode": "decide",
         "next_time_marker": True,
+        # [[pmind_next:...]] 在哪一步剥离：
+        #   decorating_result = 发送前才剥（历史/平台流水里保留标记，同 4.30.4 之前）
+        #   llm_response      = 模型响应就剥（更早更安全，但 4.30.5 起历史里不再有标记）
+        "marker_strip_stage": "decorating_result",
         # 连发合并：纯文字窗口 / 含图片窗口（秒），以及从第一条算起的最长等待上限
         "text_window_seconds": 3,
         "image_window_seconds": 8,
@@ -701,6 +705,12 @@ class Settings:
     def next_time_marker(self) -> bool:
         """是否解析并抠掉回复里的 [[pmind_next:...]] 标记。"""
         return as_bool(self.raw("basic", "next_time_marker"), True)
+
+    @property
+    def marker_strip_stage(self) -> str:
+        """标记剥离阶段：decorating_result（发送前，默认）| llm_response（模型响应时）。"""
+        value = str(self.raw("basic", "marker_strip_stage") or "").strip()
+        return value if value in ("decorating_result", "llm_response") else "decorating_result"
 
     @property
     def dialogue_execute(self) -> str:
