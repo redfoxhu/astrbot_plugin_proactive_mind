@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import contextlib
 import json
@@ -281,7 +282,6 @@ class SdGenerateTool(FunctionTool[AstrAgentContext]):
             "n_iter": 1,
         }
         started = time.time()
-        ok, data = await _post("/sdapi/v1/txt2img", payload)
         base_entry = {
             "at": time.strftime("%Y-%m-%d %H:%M:%S"),
             "prompt": prompt.strip(),
@@ -293,6 +293,19 @@ class SdGenerateTool(FunctionTool[AstrAgentContext]):
             "sampler": payload["sampler_name"],
             "seed": payload["seed"],
         }
+        try:
+            ok, data = await _post("/sdapi/v1/txt2img", payload)
+        except asyncio.CancelledError:
+            # 平台工具执行超时（如 AstrBot 的 tool_call_timeout）会取消本协程；
+            # 这里补记一条失败，面板“最近三次生图提示词（含失败）”才看得到这次尝试。
+            record_attempt(
+                {
+                    **base_entry,
+                    "ok": False,
+                    "error": "工具执行被平台中断（可能超过工具超时，如 120 秒）",
+                }
+            )
+            raise
         if not ok:
             record_attempt({**base_entry, "ok": False, "error": str(data)[:300]})
             return f"error: 出图失败：{data}"

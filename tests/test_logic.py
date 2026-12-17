@@ -3337,5 +3337,20 @@ class MainAgentToolStepsTests(unittest.TestCase):
         self.assertIn('steps=list(pending.get("steps") or [])', m)
 
 
+class SdCancelledRecordTests(unittest.TestCase):
+    """工具被平台超时取消时，生图历史要补记失败。"""
+
+    def test_cancel_records_failure(self) -> None:
+        src = (PLUGIN_ROOT / "core" / "sd_tools.py").read_text(encoding="utf-8")
+        self.assertIn("import asyncio", src)
+        gen = src.split("class SdGenerateTool", 1)[1]
+        body = gen.split("async def call(", 1)[1].split("\n    def ", 1)[0]
+        self.assertIn("except asyncio.CancelledError:", body)
+        self.assertIn("工具执行被平台中断", body)
+        self.assertIn("record_attempt(", body)
+        # base_entry 必须在 await 之前构造，取消时才有内容可记
+        self.assertLess(body.find("base_entry = {"), body.find("await _post("))
+
+
 if __name__ == "__main__":
     unittest.main()
