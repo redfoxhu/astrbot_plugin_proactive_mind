@@ -14,6 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from .flow_sync import message_text, rebuild_history
 from . import flow as flow_mod
 from . import jobs as jobs_mod
 from . import hobby_inbox as inbox_mod
@@ -288,31 +289,7 @@ class PageApi:
 
     @staticmethod
     def _message_text(content: Any) -> str:
-        if isinstance(content, str):
-            return content
-        if isinstance(content, list):
-            parts: list[str] = []
-            for piece in content:
-                if isinstance(piece, str):
-                    parts.append(piece)
-                    continue
-                if not isinstance(piece, dict):
-                    continue
-                kind = str(piece.get("type") or "")
-                if kind in ("text", "input_text", "plain", "output_text"):
-                    parts.append(str(piece.get("text") or ""))
-                elif kind in ("image", "image_url", "input_image"):
-                    parts.append("[图片]")
-                elif kind == "think":
-                    continue
-                else:
-                    text = piece.get("text")
-                    if text:
-                        parts.append(str(text))
-            return "".join(parts)
-        if content is None:
-            return ""
-        return str(content)
+        return message_text(content)
 
     async def get_platform_flow(self) -> dict[str, Any]:
         """读当前会话的平台流水（AstrBot 当前对话的 OpenAI 格式消息）。"""
@@ -337,14 +314,21 @@ class PageApi:
                 except Exception as _exc:
                     self.log.warning(f"[proactive_mind] 平台流水 JSON 解析失败: {_exc}")
                     history = []
-            items: list[dict[str, str]] = []
-            for message in history or []:
+            items: list[dict[str, Any]] = []
+            history_list = history or []
+            for idx, message in enumerate(history_list):
                 if not isinstance(message, dict):
                     continue
                 role = str(message.get("role") or "user")
                 if role in ("system",):
                     continue
-                items.append({"role": role, "text": self._message_text(message.get("content"))})
+                items.append(
+                    {
+                        "hidx": idx,
+                        "role": role,
+                        "text": self._message_text(message.get("content")),
+                    }
+                )
             return ok(
                 {
                     "umo": umo,
@@ -352,6 +336,7 @@ class PageApi:
                     "title": getattr(conv, "title", None),
                     "items": items,
                     "count": len(items),
+                    "history_count": len(history_list),
                 }
             )
         except Exception as exc:  # noqa: BLE001
@@ -359,7 +344,7 @@ class PageApi:
             return fail(f"读取平台流水失败: {exc}")
 
     async def post_platform_flow_save(self) -> dict[str, Any]:
-        """用面板发来的消息整体替换当前会话的平台流水。"""
+        """保存面板对平台流水的修改：未改动的消息原样保留（含 think/工具），只改 text/role、删除或新增相应条目。"""
         try:
             params = await _read_payload()
             umo = str(params.get("umo") or "").strip() or self._platform_default_umo()
@@ -377,17 +362,17 @@ class PageApi:
             conv = await mgr.get_conversation(unified_msg_origin=umo, conversation_id=cid)
             if conv is None:
                 return fail("对话不存在")
-            history: list[dict[str, Any]] = []
-            for item in raw_items:
-                if not isinstance(item, dict):
-                    continue
-                role = str(item.get("role") or "user").strip() or "user"
-                if role not in ("user", "assistant", "tool"):
-                    continue
-                text = str(item.get("text") if item.get("text") is not None else (item.get("content") or ""))
-                if not text.strip():
-                    continue
-                history.append({"role": role, "content": [{"type": "text", "text": text}]})
+            original_history: list[Any] = []
+            raw_history = conv.history
+            if isinstance(raw_history, str):
+                with contextlib.suppress(Exception):
+                    original_history = json.loads(raw_history or "[]") or []
+            elif isinstance(raw_history, list):
+                original_history = raw_history
+            base_count = params.get("base_count")
+            if isinstance(base_count, bool) or not isinstance(base_count, int):
+                base_count = None
+            history = rebuild_history(original_history, raw_items, base_count)
             writer = await mgr.create_event_writer(
                 unified_msg_origin=umo,
                 conversation_id=cid,

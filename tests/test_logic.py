@@ -3352,5 +3352,104 @@ class SdCancelledRecordTests(unittest.TestCase):
         self.assertLess(body.find("base_entry = {"), body.find("await _post("))
 
 
+class FlowPartialSyncTests(unittest.TestCase):
+    """平台流水局部保存：改 text 只动 text，删消息整条带 think/工具删，未动的原样保留。"""
+
+    def _orig(self):
+        return [
+            {"role": "user", "content": [{"type": "text", "text": "正文 [MSG_ID:1]"}, {"type": "text", "text": "<system_reminder>foo</system_reminder>"}]},
+            {"role": "assistant", "content": [{"type": "think", "think": "THINK"}, {"type": "text", "text": "回复"}, {"type": "image", "image_url": {"url": "x"}}], "tool_calls": [{"id": "c1"}]},
+            {"role": "assistant", "content": [{"type": "think", "think": "tool think"}], "tool_calls": [{"id": "c2"}]},
+            {"role": "tool", "content": "工具结果", "tool_call_id": "c2"},
+        ]
+
+    def _items(self, orig):
+        from core.flow_sync import message_text
+        return [{"hidx": i, "role": m.get("role") or "user", "text": message_text(m.get("content"))} for i, m in enumerate(orig) if m.get("role") != "system"]
+
+    def test_roundtrip_preserves_everything(self) -> None:
+        from core.flow_sync import rebuild_history
+        orig = self._orig()
+        self.assertEqual(rebuild_history(orig, self._items(orig), len(orig)), orig)
+
+    def test_text_edit_keeps_think_tools_image_and_other_parts(self) -> None:
+        from core.flow_sync import rebuild_history
+        orig = self._orig()
+        items = self._items(orig)
+        items[0]["text"] = "新正文 [MSG_ID:1]<system_reminder>foo</system_reminder>"
+        items[1]["text"] = "改过[图片]"
+        out = rebuild_history(orig, items, len(orig))
+        # 用户消息：改到第一段正文，第二段 system_reminder 仍是独立部件
+        self.assertEqual(out[0]["content"][0]["text"], "新正文 [MSG_ID:1]")
+        self.assertEqual(out[0]["content"][1]["text"], "<system_reminder>foo</system_reminder>")
+        parts = out[1]["content"]
+        self.assertEqual([p.get("type") for p in parts], ["think", "text", "image"])
+        self.assertEqual(parts[0]["think"], "THINK")
+        self.assertEqual(parts[1]["text"], "改过")
+        self.assertEqual(out[1]["tool_calls"], [{"id": "c1"}])
+
+    def test_delete_removes_whole_message_with_tools(self) -> None:
+        from core.flow_sync import rebuild_history
+        orig = self._orig()
+        items = self._items(orig)
+        # 删掉助手消息 1 和工具消息 3；只留 user 0 和 think-only assistant 2
+        items = [items[0], items[2]]
+        out = rebuild_history(orig, items, len(orig))
+        self.assertEqual(len(out), 2)
+        self.assertEqual(out[0]["role"], "user")
+        self.assertEqual(out[1]["content"], [{"type": "think", "think": "tool think"}])
+        self.assertEqual(out[1]["tool_calls"], [{"id": "c2"}])
+
+    def test_insert_and_role_change(self) -> None:
+        from core.flow_sync import rebuild_history
+        orig = self._orig()
+        items = self._items(orig)
+        items[0]["role"] = "user"
+        new = {"role": "user", "text": "插入的新消息"}
+        items.insert(1, new)
+        out = rebuild_history(orig, items, len(orig))
+        self.assertEqual(out[1]["content"], [{"type": "text", "text": "插入的新消息"}])
+        self.assertEqual(len(out), 5)
+        # 改 role 不动 content
+        items2 = self._items(orig)
+        items2[1]["role"] = "user"
+        out2 = rebuild_history(orig, items2, len(orig))
+        self.assertEqual(out2[1]["role"], "user")
+        self.assertEqual(out2[1]["content"], orig[1]["content"])
+        self.assertEqual(out2[1].get("tool_calls"), orig[1].get("tool_calls"))
+
+    def test_empty_text_original_and_hidden_appended(self) -> None:
+        from core.flow_sync import rebuild_history
+        orig = self._orig() + [
+            {"role": "system", "content": "系统提示"},
+            {"role": "assistant", "content": [{"type": "text", "text": "加载后追加"}]},
+        ]
+        items = [x for x in self._items(orig) if x["hidx"] < 4]  # 面板加载时只有前 4 条
+        out = rebuild_history(orig, items, 4)
+        self.assertEqual(len(out), 6)  # 4 条可见 + system + 加载后追加
+        self.assertEqual(out[-2]["role"], "system")
+        self.assertEqual(out[-1]["content"], [{"type": "text", "text": "加载后追加"}])
+        # think-only assistant 的 text 为空也必须保留
+        self.assertEqual(out[2]["content"], [{"type": "think", "think": "tool think"}])
+
+    def test_frontend_backend_and_css(self) -> None:
+        web = (PLUGIN_ROOT / "core" / "webapi.py").read_text(encoding="utf-8")
+        self.assertIn("from .flow_sync import message_text, rebuild_history", web)
+        self.assertIn('"hidx": idx', web)
+        self.assertIn('"history_count": len(history_list)', web)
+        self.assertIn("rebuild_history(original_history, raw_items, base_count)", web)
+        js = (PLUGIN_ROOT / "pages" / "mind" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("hidx: typeof m.hidx", js)
+        self.assertIn("payload.base_count", js)
+        save_body = js.split("async function savePlatformFlow", 1)[1].split("function bindPlatformFlowButtons", 1)[0]
+        self.assertNotIn("filter(", save_body)
+        self.assertIn("trace-kind", js)
+        css = (PLUGIN_ROOT / "pages" / "mind" / "style.css").read_text(encoding="utf-8")
+        self.assertIn(".trace.trace-inline {", css)
+        self.assertIn("border-left: 0", css)
+        self.assertIn(".trace-kind.kind-dialogue", css)
+        self.assertIn(".trace-kind.kind-hobby", css)
+
+
 if __name__ == "__main__":
     unittest.main()

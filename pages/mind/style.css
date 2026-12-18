@@ -679,8 +679,13 @@ details.fold .badge.fail { color: #c62828; border-color: #c62828; }
 .flow-subtitle { margin-top: 14px; font-size: 14px; opacity: .8; }
 .flow-node { margin-bottom: 4px; }
 .flow-body { margin-top: 4px; }
-.flow-traces { margin: 4px 0 6px 10px; padding-left: 8px; border-left: 2px solid rgba(255,255,255,.12); }
-.trace.trace-inline { margin: 4px 0; padding: 4px 6px; border-radius: 6px; background: rgba(255,255,255,.025); }
+.flow-traces { margin: 4px 0 6px 10px; padding-left: 0; border-left: 0; }
+.trace.trace-inline { margin: 4px 0; padding: 4px 6px; border-radius: 6px; background: rgba(255,255,255,.025); border-left: 0; }
+.trace-kind { font-weight: 600; }
+.trace-kind.kind-dialogue { color: #5ac8fa; }
+.trace-kind.kind-hobby { color: #ffb74d; }
+.trace-kind.kind-temp { color: #b388ff; }
+.trace-kind.kind-other { color: var(--pm-text-dim); }
 .flow-node.trace-node { margin: 6px 0; }
 .flow-tools { margin-top: 6px; padding: 4px 6px; border-radius: 6px; background: rgba(255,255,255,.03); }
 .flow-tools summary { cursor: pointer; font-size: 12px; opacity: .85; }

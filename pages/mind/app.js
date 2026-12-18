@@ -792,6 +792,7 @@
 
   function traceHtml(trace) {
     var kindLabel = { dialogue: "对话", hobby: "爱好", temp: "临时" }[trace.kind] || trace.kind || "-";
+    var kindClass = { dialogue: "kind-dialogue", hobby: "kind-hobby", temp: "kind-temp" }[trace.kind] || "kind-other";
     var actBadge = trace.act === true
       ? '<span class="badge ok">行动</span>'
       : trace.act === false
@@ -839,7 +840,7 @@
       : "";
     return (
       '<div class="trace trace-inline"><div class="meta">' +
-      esc(formatTime(trace.started_at)) + " · " + esc(kindLabel) + " · " + esc(trace.trigger || "-") +
+      esc(formatTime(trace.started_at)) + ' · <span class="trace-kind ' + kindClass + '">' + esc(kindLabel) + "</span> · " + esc(trace.trigger || "-") +
       " · 流水 " + (trace.flow_count || 0) + " 条" +
       (trace.memory_count ? " · 记忆 " + trace.memory_count + " 条" : "") +
       "</div><div>" + actBadge + " " + sentBadge + " " + statsBadge + " " + repeatBadge + srcBadge +
@@ -1246,7 +1247,11 @@
       var params = view.flow.umo ? { umo: view.flow.umo } : {};
       var data = await apiGet("dialogue/history", params);
       var items = (data.items || []).map(function (m) {
-        return { role: m.role || "user", text: String(m.text || "") };
+        return {
+          hidx: typeof m.hidx === "number" ? m.hidx : null,
+          role: m.role || "user",
+          text: String(m.text || ""),
+        };
       });
       var traces = (view.data && view.data.traces) || [];
       var traceSig = traces.map(function (t) { return t.trace_id || t.started_at || ""; }).join(",");
@@ -1264,6 +1269,7 @@
       view.flow.loaded = true;
       view.flow.dirty = false;
       view.flow.clearedTraces = false;
+      view.flow.baseCount = typeof data.history_count === "number" ? data.history_count : items.length;
       view.flow.baselineItems = cloneFlowList(items);
       view.flow.baselineTraces = cloneFlowList(traces);
       view.flow.baselineSignature = sig;
@@ -1467,14 +1473,20 @@
       toast("没有可保存的会话", true);
       return;
     }
-    var items = (view.flow.items || []).filter(function (m) { return String(m.text || "").trim(); });
+    var items = (view.flow.items || []).map(function (m) {
+      var one = { role: m.role || "user", text: String(m.text || "") };
+      if (typeof m.hidx === "number") one.hidx = m.hidx;
+      return one;
+    });
     try {
-      var res = await apiPost("dialogue/history/save", {
+      var payload = {
         umo: view.flow.umo,
         cid: view.flow.cid || "",
         messages: items,
         clear_traces: !!view.flow.clearedTraces,
-      });
+      };
+      if (typeof view.flow.baseCount === "number") payload.base_count = view.flow.baseCount;
+      var res = await apiPost("dialogue/history/save", payload);
       view.flow.dirty = false;
       view.flow.clearedTraces = false;
       var cancelBtn = document.getElementById("btn-flow-cancel");
