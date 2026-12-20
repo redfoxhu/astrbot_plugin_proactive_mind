@@ -1217,6 +1217,7 @@
     view.traces = cloneFlowList(view.flow.baselineTraces);
     view.flow.dirty = false;
     view.flow.clearedTraces = false;
+    view.flow.droppedTraces = [];
     view.flow.signature = view.flow.baselineSignature || flowSignature(view.flow.items);
     var cancelBtn = document.getElementById("btn-flow-cancel");
     if (cancelBtn) cancelBtn.style.display = "none";
@@ -1228,6 +1229,7 @@
     view.flow.items = [];
     view.traces = [];
     view.flow.clearedTraces = true;
+    view.flow.droppedTraces = [];
     markFlowDirty();
     renderPlatformFlow();
     toast("已清空（点“保存到平台流水”后平台流水也会清空；点“取消”可复原）");
@@ -1337,6 +1339,7 @@
       view.flow.dirty = false;
       view.flow.clearedTraces = false;
       view.flow.baseCount = typeof data.history_count === "number" ? data.history_count : items.length;
+      view.flow.droppedTraces = [];
       view.flow.baselineItems = cloneFlowList(items);
       view.flow.baselineTraces = cloneFlowList(traces);
       view.flow.baselineSignature = sig;
@@ -1501,8 +1504,30 @@
         if (node && node.tools && node.tools.length) {
           node.tools.forEach(function (tool) { drop.push(tool.index); });
         }
+        var removedTraces = [];
+        if (node && node.traces && node.traces.length) {
+          removedTraces = node.traces.slice();
+        }
+        // 顺手清掉已经堆积在上面的孤儿轨迹（正文非空的悬空 trace，基本是以前删消息留下的）
+        nodes.forEach(function (n) {
+          if (n.kind === "trace" && n.trace && String(n.trace.message || "").trim()) {
+            if (removedTraces.indexOf(n.trace) < 0) removedTraces.push(n.trace);
+          }
+        });
         drop.sort(function (a, b) { return b - a; });
         drop.forEach(function (i) { view.flow.items.splice(i, 1); });
+        if (removedTraces.length) {
+          view.traces = (view.traces || []).filter(function (t) {
+            return removedTraces.indexOf(t) < 0;
+          });
+          if (!view.flow.droppedTraces) view.flow.droppedTraces = [];
+          removedTraces.forEach(function (t) {
+            var tid = t && t.trace_id;
+            if (tid && view.flow.droppedTraces.indexOf(tid) < 0) {
+              view.flow.droppedTraces.push(tid);
+            }
+          });
+        }
         markFlowDirty();
         renderPlatformFlow();
       });
@@ -1576,9 +1601,19 @@
         clear_traces: !!view.flow.clearedTraces,
       };
       if (typeof view.flow.baseCount === "number") payload.base_count = view.flow.baseCount;
+      if (view.flow.droppedTraces && view.flow.droppedTraces.length) {
+        payload.drop_traces = view.flow.droppedTraces.slice();
+      }
       var res = await apiPost("dialogue/history/save", payload);
       view.flow.dirty = false;
       view.flow.clearedTraces = false;
+      var dropped = view.flow.droppedTraces || [];
+      if (dropped.length && view.data && view.data.traces) {
+        view.data.traces = view.data.traces.filter(function (t) {
+          return dropped.indexOf(t && t.trace_id) < 0;
+        });
+      }
+      view.flow.droppedTraces = [];
       var cancelBtn = document.getElementById("btn-flow-cancel");
       if (cancelBtn) cancelBtn.style.display = "none";
       toast("平台流水已保存（" + ((res && res.count) !== undefined ? res.count : items.length) + " 条）");

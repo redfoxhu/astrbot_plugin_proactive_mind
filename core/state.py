@@ -270,6 +270,22 @@ class StateStore:
         self._data["traces"] = []
         return count
 
+    def remove_traces(self, trace_ids: list[str] | set[str] | tuple[str, ...]) -> int:
+        """按 trace_id 删除指定决策轨迹，返回删掉的条数（面板删除消息时同步清轨迹）。"""
+        ids = {str(t).strip() for t in (trace_ids or []) if str(t or "").strip()}
+        if not ids:
+            return 0
+        traces = self._data.get("traces") or []
+        kept = [
+            t
+            for t in traces
+            if not (isinstance(t, dict) and str(t.get("trace_id") or "") in ids)
+        ]
+        removed = len(traces) - len(kept)
+        if removed:
+            self._data["traces"] = kept
+        return removed
+
     def traces(self, limit: int | None = None) -> list[dict[str, Any]]:
         """读取最近轨迹（新的在前）。"""
         traces = list(self._data.get("traces") or [])

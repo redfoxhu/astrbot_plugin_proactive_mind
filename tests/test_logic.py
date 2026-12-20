@@ -3443,7 +3443,7 @@ class FlowPartialSyncTests(unittest.TestCase):
         self.assertIn("hidx: typeof m.hidx", js)
         self.assertIn("payload.base_count", js)
         save_body = js.split("async function savePlatformFlow", 1)[1].split("function bindPlatformFlowButtons", 1)[0]
-        self.assertNotIn("filter(", save_body)
+        self.assertNotIn("items = (view.flow.items || []).filter(", save_body)
         self.assertIn("trace-kind", js)
         css = (PLUGIN_ROOT / "pages" / "mind" / "style.css").read_text(encoding="utf-8")
         self.assertIn(".trace.trace-inline {", css)
@@ -3564,6 +3564,40 @@ class ThinkArchiveAndSyncTests(unittest.TestCase):
         css = (PLUGIN_ROOT / "pages" / "mind" / "style.css").read_text(encoding="utf-8")
         self.assertIn(".flow-think .think-text", css)
         self.assertIn("#btn-flow-auto-think.active", css)
+
+
+class TraceDropSyncTests(unittest.IsolatedAsyncioTestCase):
+    """删除消息时清除对应决策轨迹（含已堆积的孤儿轨迹），并持久化到 state。"""
+
+    async def test_state_remove_traces(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "state.json"
+            store = StateStore(path, trace_keep=10)
+            await store.load()
+            store.add_trace({"trace_id": "aaa", "message": "回复一"})
+            store.add_trace({"trace_id": "bbb", "message": "回复二"})
+            store.add_trace({"trace_id": "ccc", "message": ""})
+            self.assertEqual(store.remove_traces(["aaa", "ccc", "not-there"]), 2)
+            self.assertEqual([x.get("trace_id") for x in store.traces()], ["bbb"])
+            await store.save()
+            reloaded = StateStore(path, trace_keep=10)
+            await reloaded.load()
+            self.assertEqual([x.get("trace_id") for x in reloaded.traces()], ["bbb"])
+
+    def test_delete_clears_traces_and_roundtrips_drop_ids(self) -> None:
+        web = (PLUGIN_ROOT / "core" / "webapi.py").read_text(encoding="utf-8")
+        self.assertIn("drop_traces", web)
+        self.assertIn("remove_traces", web)
+        state = (PLUGIN_ROOT / "core" / "state.py").read_text(encoding="utf-8")
+        self.assertIn("def remove_traces", state)
+        js = (PLUGIN_ROOT / "pages" / "mind" / "app.js").read_text(encoding="utf-8")
+        delete_body = js.split("""host.querySelectorAll('[data-flow-act="delete"]')""", 1)[1].split("""host.querySelectorAll('[data-flow-act="insert"]')""", 1)[0]
+        self.assertIn("removedTraces", delete_body)
+        self.assertIn("view.traces = (view.traces || []).filter", delete_body)
+        self.assertIn("droppedTraces", delete_body)
+        self.assertIn("孤儿轨迹", delete_body)
+        self.assertIn("payload.drop_traces", js)
+        self.assertIn("view.flow.droppedTraces = [];", js)
 
 
 if __name__ == "__main__":

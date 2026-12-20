@@ -440,17 +440,35 @@ class PageApi:
             )
             await writer.save_history(history, origin="user")
             cleared_traces = 0
+            removed_traces = 0
+            plugin_store = getattr(self.plugin, "store", None)
             if params.get("clear_traces"):
-                store = getattr(self.plugin, "store", None)
-                if store is not None and hasattr(store, "clear_traces"):
-                    cleared_traces = int(store.clear_traces() or 0)
+                if plugin_store is not None and hasattr(plugin_store, "clear_traces"):
+                    cleared_traces = int(plugin_store.clear_traces() or 0)
                     with contextlib.suppress(Exception):
-                        await store.save()
+                        await plugin_store.save()
+            drop_ids = params.get("drop_traces")
+            if isinstance(drop_ids, list) and plugin_store is not None and hasattr(plugin_store, "remove_traces"):
+                cleaned_ids = [str(x).strip() for x in drop_ids if str(x or "").strip()]
+                if cleaned_ids:
+                    removed_traces = int(plugin_store.remove_traces(cleaned_ids) or 0)
+                    if removed_traces:
+                        with contextlib.suppress(Exception):
+                            await plugin_store.save()
             self.log.info(
                 f"[proactive_mind] 面板已改写平台流水：{umo} / {cid}，{len(history)} 条"
                 + (f"；清空决策轨迹 {cleared_traces} 条" if params.get("clear_traces") else "")
+                + (f"；随删除消息清掉决策轨迹 {removed_traces} 条" if removed_traces else "")
             )
-            return ok({"umo": umo, "cid": cid, "count": len(history), "cleared_traces": cleared_traces})
+            return ok(
+                {
+                    "umo": umo,
+                    "cid": cid,
+                    "count": len(history),
+                    "cleared_traces": cleared_traces,
+                    "dropped_traces": removed_traces,
+                }
+            )
         except Exception as exc:  # noqa: BLE001
             self.log.error(f"[proactive_mind] 保存平台流水失败: {exc}", exc_info=True)
             return fail(f"保存平台流水失败: {exc}")
