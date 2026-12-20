@@ -3602,5 +3602,14 @@ class TraceDropSyncTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("view.flow.droppedTraces = [];", js)
 
 
+
+    def test_stray_bind_next_user_message(self) -> None:
+        js = (PLUGIN_ROOT / "pages" / "mind" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("绑到它所在位置之后最近的一条用户消息", js)
+        self.assertIn("target.traces.push(st.trace)", js)
+        self.assertIn('nodes[j].kind === "msg" && nodes[j].role === "user"', js)
+        self.assertIn("if (target) target.traces.push(st.trace);", js)
+
+
 if __name__ == "__main__":
     unittest.main()

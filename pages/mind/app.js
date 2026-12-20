@@ -1140,24 +1140,32 @@
     if (!stray.length) return nodes;
     var anchored = nodes.some(function (n) { return n.time > 0; });
     stray.sort(function (a, b) { return (a.time || 0) - (b.time || 0); });
-    var buckets = nodes.map(function () { return []; });
-    var tail = [];
+    var loose = [];
     stray.forEach(function (st) {
-      if (!anchored || !st.time) { tail.push(st); return; }
-      var pos = 0;
-      for (var i = 0; i < nodes.length; i++) {
-        if (nodes[i].time && nodes[i].time <= st.time) pos = i + 1;
+      var pos = nodes.length;
+      if (anchored && st.time) {
+        pos = 0;
+        for (var i = 0; i < nodes.length; i++) {
+          if (nodes[i].time && nodes[i].time <= st.time) pos = i + 1;
+        }
       }
-      if (pos >= nodes.length) tail.push(st);
-      else buckets[pos].push(st);
+      // 悬空轨迹不再单独堆一条：绑到它所在位置之后最近的一条用户消息；
+      // 如果后面没有用户消息，就绑到最后一条用户消息。删用户消息时随节点一起删 traces。
+      var target = null;
+      for (var j = pos; j < nodes.length; j++) {
+        if (nodes[j].kind === "msg" && nodes[j].role === "user") { target = nodes[j]; break; }
+      }
+      if (!target) {
+        for (var k = nodes.length - 1; k >= 0; k--) {
+          if (nodes[k].kind === "msg" && nodes[k].role === "user") { target = nodes[k]; break; }
+        }
+      }
+      if (target) target.traces.push(st.trace);
+      else loose.push(st);
     });
-    var out = [];
-    nodes.forEach(function (n, i) {
-      buckets[i].forEach(function (st) { out.push(st); });
-      out.push(n);
-    });
-    tail.forEach(function (st) { out.push(st); });
-    return out;
+    // 整个会话没有任何用户消息时，才退化为独立轨迹节点
+    loose.forEach(function (st) { nodes.push(st); });
+    return nodes;
   }
 
   var FLOW_UI_KEY = "pmind.flow.ui.v1";
