@@ -1203,11 +1203,10 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
                 if last_user < 0:
                     return
                 # 等本轮最后一条 assistant 回复真正落库再动手（避免只剥到工具轮、漏掉最终回复的 think）
-                last_role = str(history[-1].get("role") or "") if history and isinstance(history[-1], dict) else ""
-                after_user = history[last_user + 1 :]
-                has_final = last_role == "assistant" and any(
-                    isinstance(m, dict) and str(m.get("role") or "") == "assistant"
-                    for m in after_user
+                last_msg = history[-1] if history and isinstance(history[-1], dict) else {}
+                has_final = (
+                    str(last_msg.get("role") or "") == "assistant"
+                    and not last_msg.get("tool_calls")
                 )
                 if not has_final:
                     await asyncio.sleep(0.7)
