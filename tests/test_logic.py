@@ -3595,7 +3595,9 @@ class TraceDropSyncTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("removedTraces", delete_body)
         self.assertIn("view.traces = (view.traces || []).filter", delete_body)
         self.assertIn("droppedTraces", delete_body)
-        self.assertIn("孤儿轨迹", delete_body)
+        self.assertIn("悬空轨迹", delete_body)
+        self.assertIn("hobby_grace", delete_body)
+        self.assertNotIn('String(n.trace.message || "").trim()', delete_body)
         self.assertIn("payload.drop_traces", js)
         self.assertIn("view.flow.droppedTraces = [];", js)
 

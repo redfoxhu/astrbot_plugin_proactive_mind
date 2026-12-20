@@ -1508,9 +1508,10 @@
         if (node && node.traces && node.traces.length) {
           removedTraces = node.traces.slice();
         }
-        // 顺手清掉已经堆积在上面的孤儿轨迹（正文非空的悬空 trace，基本是以前删消息留下的）
+        // 顺手清掉所有悬空轨迹（包括 hobby_grace 这种没有消息正文的兜底记录），
+        // 它们都不是当前任何消息的轨迹，不能继续堆在轨迹区顶部
         nodes.forEach(function (n) {
-          if (n.kind === "trace" && n.trace && String(n.trace.message || "").trim()) {
+          if (n.kind === "trace" && n.trace) {
             if (removedTraces.indexOf(n.trace) < 0) removedTraces.push(n.trace);
           }
         });
