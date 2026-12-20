@@ -3437,7 +3437,8 @@ class FlowPartialSyncTests(unittest.TestCase):
         self.assertIn("from .flow_sync import message_text, rebuild_history", web)
         self.assertIn('"hidx": idx', web)
         self.assertIn('"history_count": len(history_list)', web)
-        self.assertIn("rebuild_history(original_history, raw_items, base_count)", web)
+        self.assertIn("rebuild_history(", web)
+        self.assertIn("out_sources=out_sources", web)
         js = (PLUGIN_ROOT / "pages" / "mind" / "app.js").read_text(encoding="utf-8")
         self.assertIn("hidx: typeof m.hidx", js)
         self.assertIn("payload.base_count", js)
@@ -3449,6 +3450,120 @@ class FlowPartialSyncTests(unittest.TestCase):
         self.assertIn("border-left: 0", css)
         self.assertIn(".trace-kind.kind-dialogue", css)
         self.assertIn(".trace-kind.kind-hobby", css)
+
+
+class ThinkArchiveAndSyncTests(unittest.TestCase):
+    """平台 think 折叠块 / 剥离还原 / 自动剥离 的纯逻辑与接线检查。"""
+
+    def _think_msg(self):
+        return {
+            "role": "assistant",
+            "content": [
+                {"type": "think", "think": "先想一下", "encrypted": "sig-1"},
+                {"type": "text", "text": "正文"},
+                {"type": "image", "image_url": {"url": "x"}},
+            ],
+            "tool_calls": [{"id": "c1"}],
+        }
+
+    def test_fingerprint_same_before_after_strip(self) -> None:
+        from core.think_store import message_fingerprint, strip_think_parts
+        msg = self._think_msg()
+        stripped, removed = strip_think_parts(msg)
+        self.assertEqual(len(removed), 1)
+        self.assertEqual(removed[0]["encrypted"], "sig-1")
+        self.assertEqual(removed[0]["think"], "先想一下")
+        self.assertEqual(message_fingerprint(msg), message_fingerprint(stripped))
+        self.assertEqual(stripped["tool_calls"], msg["tool_calls"])
+        self.assertEqual([p["type"] for p in stripped["content"]], ["text", "image"])
+
+    def test_strip_restore_roundtrip(self) -> None:
+        from core.think_store import restore_think_parts, strip_think_parts
+        msg = self._think_msg()
+        stripped, removed = strip_think_parts(msg)
+        restored = restore_think_parts(stripped, removed)
+        self.assertEqual(restored, msg)
+        # 已有 think 时不重复插入
+        self.assertEqual(restore_think_parts(restored, removed), restored)
+
+    def test_think_only_message_becomes_empty_string(self) -> None:
+        from core.think_store import strip_think_parts
+        msg = {"role": "assistant", "content": [{"type": "think", "think": "t"}], "tool_calls": [{"id": "c"}]}
+        stripped, removed = strip_think_parts(msg)
+        self.assertEqual(len(removed), 1)
+        self.assertEqual(stripped["content"], "")
+        self.assertEqual(stripped["tool_calls"], [{"id": "c"}])
+
+    def test_sync_history_keeps_archive_when_db_lost_think(self) -> None:
+        from core.think_store import strip_think_parts, sync_history
+        store = {"version": 1, "conversations": {}}
+        msg = self._think_msg()
+        history = [{"role": "user", "content": "hi"}, msg]
+        info, changed = sync_history(store, "cid", history)
+        self.assertTrue(info[1]["in_db"])
+        archived_text = "".join(
+            str(part.get("think") or "")
+            for entry in store["conversations"]["cid"]["entries"].values()
+            for part in (entry.get("parts") or [])
+        )
+        self.assertIn("先想一下", archived_text)
+        stripped, _ = strip_think_parts(msg)
+        history2 = [history[0], stripped]
+        info2, _ = sync_history(store, "cid", history2)
+        self.assertFalse(info2[1]["in_db"])
+        self.assertEqual(info2[1]["parts"][0]["think"], "先想一下")
+        self.assertEqual(info2[1]["parts"][0]["encrypted"], "sig-1")
+
+    def test_rebuild_history_strip_and_restore(self) -> None:
+        from core.flow_sync import rebuild_history
+        from core.think_store import strip_think_parts
+        msg = self._think_msg()
+        orig = [{"role": "user", "content": "hi"}, msg]
+        items = [
+            {"hidx": 0, "role": "user", "text": "hi"},
+            {"hidx": 1, "role": "assistant", "text": "正文[图片]"},
+        ]
+        out_sources: list[int | None] = []
+        stripped_hist = rebuild_history(
+            orig, items, 2, think_plan={1: True}, think_parts={1: msg["content"][:1]}, out_sources=out_sources
+        )
+        self.assertEqual([p["type"] for p in stripped_hist[1]["content"]], ["text", "image"])
+        self.assertEqual(out_sources, [0, 1])
+        self.assertEqual(stripped_hist[1]["content"][0]["text"], "正文")
+        self.assertEqual(stripped_hist[1]["tool_calls"], [{"id": "c1"}])
+        # restore from archived think parts
+        restored = rebuild_history(
+            stripped_hist, items, 2, think_plan={1: False}, think_parts={1: msg["content"][:1]}
+        )
+        self.assertEqual([p.get("type") for p in restored[1]["content"]][:1], ["think"])
+        self.assertEqual(restored[1]["content"][0]["think"], "先想一下")
+        self.assertEqual(restored[1]["content"][0]["encrypted"], "sig-1")
+        self.assertEqual(restored[1]["tool_calls"], [{"id": "c1"}])
+
+    def test_auto_strip_and_think_ui_wiring(self) -> None:
+        main = (PLUGIN_ROOT / "main.py").read_text(encoding="utf-8")
+        self.assertIn("def _schedule_auto_strip_think", main)
+        self.assertIn("def _auto_strip_think_turn", main)
+        self.assertIn("自动剥离本轮 think", main)
+        self.assertIn("self._schedule_auto_strip_think(", main)
+        settings = (PLUGIN_ROOT / "core" / "settings.py").read_text(encoding="utf-8")
+        self.assertIn("def auto_strip_think", settings)
+        web = (PLUGIN_ROOT / "core" / "webapi.py").read_text(encoding="utf-8")
+        self.assertIn('"think": think_store.think_text(parts)', web)
+        self.assertIn('"think_in_db": bool(info.get("in_db"))', web)
+        self.assertIn("strip_think", web)
+        self.assertIn("mind.auto_strip_think", web)
+        html = (PLUGIN_ROOT / "pages" / "mind" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("btn-flow-strip-all-think", html)
+        self.assertIn("btn-flow-restore-all-think", html)
+        self.assertIn("btn-flow-auto-think", html)
+        js = (PLUGIN_ROOT / "pages" / "mind" / "app.js").read_text(encoding="utf-8")
+        for needle in ("flowThinkHtml", "flowThinkStateLabel", "setAllThinkStrip", "think_strip", "strip_think", "think-details"):
+            self.assertIn(needle, js)
+        self.assertNotIn("open", js.split("function flowThinkHtml", 1)[1].split("function ", 1)[1][:600])
+        css = (PLUGIN_ROOT / "pages" / "mind" / "style.css").read_text(encoding="utf-8")
+        self.assertIn(".flow-think .think-text", css)
+        self.assertIn("#btn-flow-auto-think.active", css)
 
 
 if __name__ == "__main__":

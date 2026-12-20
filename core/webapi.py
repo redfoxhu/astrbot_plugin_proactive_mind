@@ -14,6 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from . import think_store
 from .flow_sync import message_text, rebuild_history
 from . import flow as flow_mod
 from . import jobs as jobs_mod
@@ -66,6 +67,7 @@ CONFIG_PATCH_WHITELIST = {
     "mind.empty_reply_rescue_attempts",
     "mind.reply_fallback_record",
     "mind.reply_fallback_delay_seconds",
+    "mind.auto_strip_think",
     "hobby.inbox_enabled",
     "mind.sd_self_hint_enabled",
     "mind.sd_self_markers",
@@ -316,17 +318,25 @@ class PageApi:
                     history = []
             items: list[dict[str, Any]] = []
             history_list = history or []
+            store = think_store.load_store()
+            think_info, store_changed = think_store.sync_history(store, cid, history_list)
+            if store_changed:
+                think_store.save_store(store)
             for idx, message in enumerate(history_list):
                 if not isinstance(message, dict):
                     continue
                 role = str(message.get("role") or "user")
                 if role in ("system",):
                     continue
+                info = think_info[idx] if idx < len(think_info) else {}
+                parts = info.get("parts") or []
                 items.append(
                     {
                         "hidx": idx,
                         "role": role,
                         "text": self._message_text(message.get("content")),
+                        "think": think_store.think_text(parts) if parts else "",
+                        "think_in_db": bool(info.get("in_db")),
                     }
                 )
             return ok(
@@ -372,7 +382,57 @@ class PageApi:
             base_count = params.get("base_count")
             if isinstance(base_count, bool) or not isinstance(base_count, int):
                 base_count = None
-            history = rebuild_history(original_history, raw_items, base_count)
+
+            # think 存档：以 DB 为准同步（含当前已存的 think），按面板标记剥离/还原
+            store = think_store.load_store()
+            orig_info, _ = think_store.sync_history(store, cid, original_history)
+            orig_parts = {
+                idx: info["parts"]
+                for idx, info in enumerate(orig_info)
+                if info.get("parts")
+            }
+            think_plan: dict[int, bool] = {}
+            for item in raw_items:
+                if not isinstance(item, dict) or "strip_think" not in item:
+                    continue
+                raw_hidx = item.get("hidx")
+                if isinstance(raw_hidx, bool) or raw_hidx is None:
+                    continue
+                try:
+                    hidx = int(raw_hidx)
+                except (TypeError, ValueError):
+                    continue
+                if not (0 <= hidx < len(original_history)):
+                    continue
+                value = item.get("strip_think")
+                if isinstance(value, str):
+                    value = value.strip().lower() in ("1", "true", "yes", "on")
+                think_plan[hidx] = bool(value)
+
+            out_sources: list[int | None] = []
+            history = rebuild_history(
+                original_history,
+                raw_items,
+                base_count,
+                think_plan=think_plan,
+                think_parts=orig_parts,
+                out_sources=out_sources,
+            )
+
+            # 重建 think 存档：保留的消息继续可还原；改文本/改角色后迁到新键
+            new_entries: dict[str, Any] = {}
+            new_keys = think_store.history_keys(history)
+            now_ts = time.time()
+            for idx, message in enumerate(history):
+                parts = think_store.think_parts(message)
+                if not parts:
+                    src_hidx = out_sources[idx] if idx < len(out_sources) else None
+                    if src_hidx is not None:
+                        parts = orig_parts.get(src_hidx) or []
+                if parts:
+                    new_entries[new_keys[idx]] = {"parts": parts, "at": now_ts}
+            store.setdefault("conversations", {})[cid] = {"entries": new_entries}
+            think_store.save_store(store)
             writer = await mgr.create_event_writer(
                 unified_msg_origin=umo,
                 conversation_id=cid,
@@ -892,6 +952,7 @@ class PageApi:
                 "merge_hobby_topic_into_dialogue": settings.merge_hobby_topic_into_dialogue,
                 "reply_fallback_record": settings.reply_fallback_record,
                 "reply_fallback_delay_seconds": settings.reply_fallback_delay_seconds,
+        "auto_strip_think": settings.auto_strip_think,
                 "merge_hobby_time_into_dialogue": settings.merge_hobby_time_into_dialogue,
                 "output_hint": settings.output_hint,
                 "wake_hint": settings.wake_hint,

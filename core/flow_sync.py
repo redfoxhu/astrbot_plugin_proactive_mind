@@ -162,12 +162,59 @@ def _valid_hidx(item: dict[str, Any], n: int) -> int | None:
     return None
 
 
+
+def _has_think_part(msg: dict[str, Any]) -> bool:
+    content = msg.get("content")
+    return isinstance(content, list) and any(
+        isinstance(part, dict) and str(part.get("type") or "") == "think"
+        for part in content
+    )
+
+
+def _strip_think(msg: dict[str, Any]) -> dict[str, Any]:
+    content = msg.get("content")
+    if not isinstance(content, list):
+        return msg
+    kept = [
+        part
+        for part in content
+        if not (isinstance(part, dict) and str(part.get("type") or "") == "think")
+    ]
+    msg["content"] = kept if kept else ""
+    return msg
+
+
+def _restore_think(msg: dict[str, Any], parts: list[Any] | None) -> dict[str, Any]:
+    if not parts or _has_think_part(msg):
+        return msg
+    restored = [copy.deepcopy(p) for p in parts if isinstance(p, dict)]
+    if not restored:
+        return msg
+    content = msg.get("content")
+    if isinstance(content, list):
+        msg["content"] = restored + content
+    elif isinstance(content, str):
+        msg["content"] = restored + ([{"type": "text", "text": content}] if content else [])
+    else:
+        msg["content"] = restored
+    return msg
+
+
 def rebuild_history(
     original: list[Any] | None,
     items: list[Any] | None,
     base_count: int | None = None,
+    *,
+    think_plan: dict[int, bool] | None = None,
+    think_parts: dict[int, list[Any]] | None = None,
+    out_sources: list[int | None] | None = None,
 ) -> list[dict[str, Any]]:
-    """根据面板发来的条目重建 history，只改动面板里实际改过的部分。"""
+    """根据面板发来的条目重建 history，只改动面板里实际改过的部分。
+
+    ``think_plan``：原下标 -> True 表示剥掉 think，False 表示确保 think 存在（从
+    ``think_parts[原下标]`` 还原）。``out_sources`` 若给出，会为每条输出消息追加
+    它的来源原下标（新插入消息为 None），供上层迁移 think 存档。
+    """
     original = list(original or [])
     n = len(original)
 
@@ -202,10 +249,15 @@ def rebuild_history(
     out: list[dict[str, Any]] = []
     di = 0
 
+    def record_source(src_hidx: int | None) -> None:
+        if out_sources is not None:
+            out_sources.append(src_hidx)
+
     def flush_before(anchor: int) -> None:
         nonlocal di
         while di < len(hidden) and hidden[di] < anchor:
             out.append(copy.deepcopy(original[hidden[di]]))
+            record_source(hidden[di])
             di += 1
 
     for hidx, role, text in parsed:
@@ -217,11 +269,20 @@ def rebuild_history(
             old_text = message_text(src.get("content"))
             if text != old_text:
                 src["content"] = _set_text(src.get("content"), text)
+            if think_plan is not None and hidx in think_plan:
+                if bool(think_plan[hidx]):
+                    if _has_think_part(src):
+                        src = _strip_think(src)
+                else:
+                    src = _restore_think(src, (think_parts or {}).get(hidx))
             out.append(src)
+            record_source(hidx)
         else:
             out.append({"role": role, "content": [{"type": "text", "text": text}]})
+            record_source(None)
 
     while di < len(hidden):
         out.append(copy.deepcopy(original[hidden[di]]))
+        record_source(hidden[di])
         di += 1
     return out

@@ -890,7 +890,11 @@
 
   function flowSignature(items) {
     return (items || [])
-      .map(function (m) { return (m.role || "") + "\u0002" + String(m.text || ""); })
+      .map(function (m) {
+        return (m.role || "") + "\u0002" + String(m.text || "") +
+          "\u0002" + (typeof m.hidx === "number" ? m.hidx : "") +
+          "\u0002" + String(m.think || "") + "\u0002" + (m.think_in_db ? "1" : "0");
+      })
       .join("\u0001");
   }
 
@@ -1238,6 +1242,64 @@
     if (a) a.textContent = view.ui.collapsedAssistant ? "展开所有助手消息" : "折叠所有助手消息";
     var t = document.getElementById("btn-flow-collapse-tools");
     if (t) t.textContent = view.ui.collapsedTools ? "展开所有工具" : "折叠所有工具";
+    var autoThink = document.getElementById("btn-flow-auto-think");
+    if (autoThink) {
+      var on = !!(view.data && view.data.settings && view.data.settings.auto_strip_think);
+      autoThink.textContent = on ? "取消自动剥离think" : "开启自动剥离think";
+      autoThink.classList.toggle("active", on);
+      autoThink.title = on
+        ? "已开启：每轮完整结束后自动从平台数据库剥离本轮 think（面板存档保留，可还原）"
+        : "开启后每轮完整结束后自动从平台数据库剥离本轮 think（面板存档保留，可还原）";
+    }
+  }
+
+  function setAllThinkStrip(strip) {
+    var changed = 0;
+    var total = 0;
+    (view.flow.items || []).forEach(function (m) {
+      if (!String(m.think || "").trim()) return;
+      total++;
+      if (!!m.think_strip !== !!strip) {
+        m.think_strip = !!strip;
+        m.think_touched = (!!m.think_strip !== !m.think_in_db);
+        changed++;
+      }
+    });
+    if (!total) {
+      toast("当前没有可处理的 think", true);
+      return;
+    }
+    if (!changed) {
+      toast(strip ? "所有 think 都已标记为剥离状态" : "所有 think 都已是还原状态");
+      return;
+    }
+    markFlowDirty();
+    renderPlatformFlow();
+    toast("已标记" + (strip ? "剥离" : "还原") + " " + changed + " 条 think；点“保存到平台流水”后生效");
+  }
+
+  function flowThinkStateLabel(item) {
+    var strip = !!item.think_strip;
+    var inDb = !!item.think_in_db;
+    if (strip) return inDb ? "待剥离（点保存生效）" : "已从平台剥离（仅此处可见）";
+    return inDb ? "数据库中有" : "待还原（点保存生效）";
+  }
+
+  function flowThinkHtml(index) {
+    var item = view.flow.items[index];
+    if (!item) return "";
+    var think = String(item.think || "");
+    if (!think.trim()) return "";
+    var strip = !!item.think_strip;
+    return (
+      '<div class="flow-think" data-index="' + index + '">' +
+      '<details class="think-details"><summary><span class="think-title">思考</span>' +
+      '<span class="think-state">' + esc(flowThinkStateLabel(item)) + '</span></summary>' +
+      '<pre class="think-text">' + esc(think) + '</pre></details>' +
+      '<button class="ghost think-btn" data-flow-act="think" data-index="' + index + '">' +
+      (strip ? "还原数据库" : "剥离数据库") + '</button>' +
+      '</div>'
+    );
   }
 
   async function loadPlatformFlow(force) {
@@ -1247,10 +1309,15 @@
       var params = view.flow.umo ? { umo: view.flow.umo } : {};
       var data = await apiGet("dialogue/history", params);
       var items = (data.items || []).map(function (m) {
+        var think = String(m.think || "");
         return {
           hidx: typeof m.hidx === "number" ? m.hidx : null,
           role: m.role || "user",
           text: String(m.text || ""),
+          think: think,
+          think_in_db: !!m.think_in_db,
+          think_strip: !!(think && !m.think_in_db),
+          think_touched: false,
         };
       });
       var traces = (view.data && view.data.traces) || [];
@@ -1331,10 +1398,14 @@
             '<pre class="flow-tool-text">' + esc(tool.text) + "</pre></div>"
           );
         }).join("");
-        if (!toolItems) toolItems = '<div class="flow-tool"><div class="flow-tool-head">（工具调用，无文本结果）</div></div>';
+        var thinkItems = node.tools
+          .filter(function (tool) { return tool.placeholder; })
+          .map(function (tool) { return flowThinkHtml(tool.index); })
+          .join("");
+        if (!toolItems && !thinkItems) toolItems = '<div class="flow-tool"><div class="flow-tool-head">（工具调用，无文本结果）</div></div>';
         toolsHtml =
           '<details class="flow-tools"' + (view.ui.collapsedTools ? "" : " open") + ">" +
-          "<summary>工具调用 / 结果（" + shownTools.length + " 条）</summary>" + toolItems + "</details>";
+          "<summary>工具调用 / 结果（" + shownTools.length + " 条）</summary>" + thinkItems + toolItems + "</details>";
       }
       html +=
         '<div class="flow-node">' +
@@ -1345,6 +1416,7 @@
         '<button class="ghost" data-flow-act="delete" data-index="' + index + '">删除</button>' +
         "</div>" +
         '<div class="flow-body"' + (collapsed ? ' style="display:none"' : "") + '>' +
+        flowThinkHtml(index) +
         '<textarea class="flow-text" rows="3" data-index="' + index + '">' + esc(node.text) + "</textarea>" +
         "</div>" + toolsHtml + "</div>";
       if (node.traces && node.traces.length) {
@@ -1400,6 +1472,23 @@
           var badge = row.querySelector(".badge");
           if (badge) badge.textContent = "#" + (idx + 1) + " " + flowRoleLabel(role);
         }
+      });
+    });
+
+    host.querySelectorAll('[data-flow-act="think"]').forEach(function (btn) {
+      btn.addEventListener("click", function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        var idx = Number(btn.getAttribute("data-index"));
+        var item = view.flow.items[idx];
+        if (!item || !String(item.think || "").trim()) return;
+        item.think_strip = !item.think_strip;
+        item.think_touched = (!!item.think_strip !== !item.think_in_db);
+        var wrap = btn.closest(".flow-think");
+        var state = wrap ? wrap.querySelector(".think-state") : null;
+        btn.textContent = item.think_strip ? "还原数据库" : "剥离数据库";
+        if (state) state.textContent = flowThinkStateLabel(item);
+        markFlowDirty();
       });
     });
 
@@ -1476,6 +1565,7 @@
     var items = (view.flow.items || []).map(function (m) {
       var one = { role: m.role || "user", text: String(m.text || "") };
       if (typeof m.hidx === "number") one.hidx = m.hidx;
+      if (String(m.think || "").trim() && m.think_touched) one.strip_think = !!m.think_strip;
       return one;
     });
     try {
@@ -1542,6 +1632,30 @@
     }
     var clearBtn = document.getElementById("btn-flow-clear");
     if (clearBtn) clearBtn.addEventListener("click", clearFlowAll);
+    var stripAllBtn = document.getElementById("btn-flow-strip-all-think");
+    if (stripAllBtn) stripAllBtn.addEventListener("click", function () { setAllThinkStrip(true); });
+    var restoreAllBtn = document.getElementById("btn-flow-restore-all-think");
+    if (restoreAllBtn) restoreAllBtn.addEventListener("click", function () { setAllThinkStrip(false); });
+    var autoThinkBtn = document.getElementById("btn-flow-auto-think");
+    if (autoThinkBtn) {
+      autoThinkBtn.addEventListener("click", function () {
+        var cur = !!(view.data && view.data.settings && view.data.settings.auto_strip_think);
+        var next = !cur;
+        autoThinkBtn.disabled = true;
+        apiPost("config/patch", { patch: { "mind.auto_strip_think": next ? "true" : "false" } })
+          .then(function () {
+            if (!view.data) view.data = {};
+            if (!view.data.settings) view.data.settings = {};
+            view.data.settings.auto_strip_think = next;
+            updateFlowButtonLabels();
+            toast(next ? "已开启自动剥离 think：之后每轮完整结束后自动剥离本轮 think" : "已取消自动剥离 think");
+          })
+          .catch(function (error) {
+            toast("切换自动剥离 think 失败：" + error.message, true);
+          })
+          .finally(function () { autoThinkBtn.disabled = false; });
+      });
+    }
     var cancelBtn = document.getElementById("btn-flow-cancel");
     if (cancelBtn) cancelBtn.addEventListener("click", cancelFlowEdit);
     updateFlowButtonLabels();

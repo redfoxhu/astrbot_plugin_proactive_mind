@@ -169,6 +169,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         # 回复标记兜底记账：发送确认迟迟没来（含工具循环/发送慢）时，多少秒后按暂存补记
         "reply_fallback_record": True,
         "reply_fallback_delay_seconds": 120,
+        "auto_strip_think": False,
         "max_tool_calls": 3,
         "single_request": False,
         "catalog_max_entries": 24,
@@ -958,6 +959,11 @@ class Settings:
     def reply_fallback_delay_seconds(self) -> int:
         """兜底记账等待秒数：发送确认（after_message_sent）这么久还没来才补记（10–1800，默认 120）。"""
         return as_int(self.raw("mind", "reply_fallback_delay_seconds"), 120, 10, 1800)
+
+    @property
+    def auto_strip_think(self) -> bool:
+        """自动剥离 think：每轮完整结束后自动把本轮 think 从平台 DB 剥离（插件存档保留）。"""
+        return as_bool(self.raw("mind", "auto_strip_think"), False)
 
     @property
     def max_tool_calls(self) -> int:

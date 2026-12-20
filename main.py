@@ -31,6 +31,7 @@ from .core import flow as flow_mod
 from .core import jobs as jobs_mod
 from .core import injected_memory
 from .core import links
+from .core import think_store
 from .core import timeutil, webapi
 from .core import toolbox
 from .core.decide import DecisionEngine
@@ -47,7 +48,7 @@ from .core.tools import (
 )
 
 PLUGIN_NAME = "astrbot_plugin_proactive_mind"
-PLUGIN_VERSION = "0.14.0"
+PLUGIN_VERSION = "0.15.0"
 
 _BV_RE = links.BV_RE
 
@@ -139,6 +140,7 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
 
         self._tasks: set[asyncio.Task] = set()
         self._debounce: dict[str, asyncio.Task] = {}
+        self._auto_strip_tasks: dict[str, asyncio.Task] = {}
         self._agg_init()
         self._initialized = False
         self._init_lock = asyncio.Lock()
@@ -1031,8 +1033,12 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
 
     @filter.on_agent_done()
     async def probe_agent_done(self, event: AstrMessageEvent, *args, **kwargs) -> None:
-        """诊断：agent 收尾时结果链还在不在。"""
+        """诊断：agent 收尾时结果链还在不在；开了自动剥离 think 时安排收尾剥离。"""
         self._log_pipeline_probe("on_agent_done", event)
+        with contextlib.suppress(Exception):
+            self._schedule_auto_strip_think(
+                str(getattr(event, "unified_msg_origin", "") or ""), 1.2
+            )
 
     @filter.on_decorating_result()
     async def strip_next_time_marker(self, event: AstrMessageEvent) -> None:
@@ -1117,6 +1123,129 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
             await self._handle_after_sent(event)
         except Exception as exc:  # noqa: BLE001
             self.log.error(f"[proactive_mind] after_message_sent 处理失败: {exc}")
+
+    # ------------------------------------------------------------------
+    # 自动剥离 think（每轮完整结束后）
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _parse_conv_history(raw: Any) -> list[dict[str, Any]]:
+        if isinstance(raw, list):
+            return raw
+        if isinstance(raw, str):
+            try:
+                value = json.loads(raw or "[]")
+            except Exception:
+                return []
+            return value if isinstance(value, list) else []
+        return []
+
+    def _schedule_auto_strip_think(self, umo: str, delay: float = 0.5) -> None:
+        """如果开启自动剥离，安排/重置本会话的收尾剥离任务（同一会话只保留一个）。"""
+        if not umo or not getattr(self.settings, "auto_strip_think", False):
+            return
+        with contextlib.suppress(Exception):
+            sessions = self.store.all_sessions() or {}
+        serve = self.settings.serve_sessions or []
+        if sessions:
+            allowed = umo in sessions or umo in serve
+        else:
+            allowed = (not serve) or (umo in serve)
+        if not allowed:
+            return
+        old = self._auto_strip_tasks.get(umo)
+        if old is not None and not old.done():
+            old.cancel()
+
+        async def runner() -> None:
+            try:
+                await asyncio.sleep(max(0.0, float(delay)))
+                await self._auto_strip_think_turn(umo)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                self.log.warning(f"[proactive_mind] 自动剥离 think 任务异常: {exc}")
+            finally:
+                with contextlib.suppress(Exception):
+                    if self._auto_strip_tasks.get(umo) is asyncio.current_task():
+                        self._auto_strip_tasks.pop(umo, None)
+
+        self._auto_strip_tasks[umo] = self._create_task(runner())
+
+    async def _auto_strip_think_turn(self, umo: str) -> None:
+        """把"本轮"（最后一条 user 消息之后）的 assistant think 从平台 DB 剥掉。
+
+        只看 think 部件，文本 / 工具调用 / tool_calls 原样保留；剥离前把 think 写进
+        插件 think_store 存档，所以面板「最近决策轨迹」仍能展开查看并点还原。
+        写回带 revision 检查，冲突时重试。
+        """
+        if not getattr(self.settings, "auto_strip_think", False):
+            return
+        mgr = getattr(getattr(self, "context", None), "conversation_manager", None)
+        if mgr is None:
+            return
+        try:
+            cid = await mgr.get_curr_conversation_id(umo)
+        except Exception:
+            return
+        if not cid:
+            return
+        last_exc: Exception | None = None
+        for _attempt in range(3):
+            try:
+                conv = await mgr.get_conversation(unified_msg_origin=umo, conversation_id=cid)
+                if conv is None:
+                    return
+                history = self._parse_conv_history(getattr(conv, "history", None))
+                last_user = -1
+                for idx, msg in enumerate(history):
+                    if isinstance(msg, dict) and str(msg.get("role") or "") == "user":
+                        last_user = idx
+                if last_user < 0:
+                    return
+                # 等本轮最后一条 assistant 回复真正落库再动手（避免只剥到工具轮、漏掉最终回复的 think）
+                last_role = str(history[-1].get("role") or "") if history and isinstance(history[-1], dict) else ""
+                after_user = history[last_user + 1 :]
+                has_final = last_role == "assistant" and any(
+                    isinstance(m, dict) and str(m.get("role") or "") == "assistant"
+                    for m in after_user
+                )
+                if not has_final:
+                    await asyncio.sleep(0.7)
+                    continue
+                target_indices = [
+                    idx
+                    for idx in range(last_user + 1, len(history))
+                    if think_store.think_parts(history[idx])
+                ]
+                if not target_indices:
+                    return
+                store = think_store.load_store()
+                think_store.sync_history(store, cid, history)
+                new_history = list(history)
+                stripped = 0
+                for idx in target_indices:
+                    stripped_msg, removed = think_store.strip_think_parts(new_history[idx])
+                    if removed:
+                        new_history[idx] = stripped_msg
+                        stripped += 1
+                if not stripped:
+                    return
+                think_store.save_store(store)
+                writer = await mgr.create_event_writer(
+                    unified_msg_origin=umo,
+                    conversation_id=cid,
+                    expected_revision=getattr(conv, "revision", None),
+                )
+                await writer.save_history(new_history, origin="plugin")
+                self.log.info(
+                    f"[proactive_mind] 自动剥离本轮 think：{stripped} 条（{umo}）"
+                )
+                return
+            except Exception as exc:  # noqa: BLE001
+                last_exc = exc
+                await asyncio.sleep(0.6)
+        if last_exc is not None:
+            self.log.warning(f"[proactive_mind] 自动剥离 think 失败（重试 3 次）: {last_exc}")
 
     async def _handle_after_sent(self, event: AstrMessageEvent) -> None:
         platform_name = ""

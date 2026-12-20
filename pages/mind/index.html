@@ -274,6 +274,9 @@
           <button class="ghost" id="btn-flow-collapse-user">折叠所有用户消息</button>
           <button class="ghost" id="btn-flow-collapse-assistant">折叠所有助手消息</button>
           <button class="ghost" id="btn-flow-collapse-tools">折叠所有工具</button>
+          <button class="ghost" id="btn-flow-strip-all-think">剥离全部think</button>
+          <button class="ghost" id="btn-flow-restore-all-think">还原全部think</button>
+          <button class="ghost" id="btn-flow-auto-think">开启自动剥离think</button>
           <button class="primary" id="btn-flow-save">保存到平台流水</button>
           <button class="ghost danger" id="btn-flow-clear">一键清空</button>
           <button class="ghost btn-cancel" id="btn-flow-cancel" style="display:none">取消</button>
@@ -281,7 +284,8 @@
         </span>
       </div>
       <div class="meta">每条消息正文可直接改；消息前/后的「投喂区」可展开输入或拖入 txt 文件批量插入。
-        支持粘贴 conversations.db 的 messages 表多行记录（自动转成消息）。</div>
+        支持粘贴 conversations.db 的 messages 表多行记录（自动转成消息）。
+        每条有过 think 的消息都会显示默认折叠的「思考」块（工具轮的思考在工具组里）；旁边的按钮可标记「剥离数据库 / 还原数据库」，点「保存到平台流水」后生效；剥离后平台流水不显示 think，这里仍保留可查看。自动剥离开启后，每轮（含多轮工具调用）完整结束会自动剥离本轮 think。</div>
       <div id="platform-flow"><div class="empty">正在读取…</div></div>
     </div>
 

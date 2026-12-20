@@ -665,7 +665,16 @@ details.fold .badge.fail { color: #c62828; border-color: #c62828; }
 /* 平台流水（可编辑） */
 #flow-panel { margin-bottom: 12px; }
 .flow-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
-.flow-head .actions { display: inline-flex; gap: 6px; }
+.flow-head .actions { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+#btn-flow-auto-think.active { border-color: #ffb74d; color: #ffb74d; font-weight: 600; }
+/* 每条消息的 think 折叠块（默认折叠） */
+.flow-think { display: flex; align-items: flex-start; gap: 6px; flex-wrap: wrap; margin: 4px 0 6px; padding: 4px 6px; border: 1px solid rgba(255,255,255,.08); border-radius: 6px; background: rgba(255,255,255,.025); }
+.flow-think .think-details { flex: 1 1 240px; min-width: 0; }
+.flow-think .think-details summary { cursor: pointer; font-size: 12px; opacity: .9; }
+.flow-think .think-state { margin-left: 8px; font-size: 11px; color: var(--pm-text-dim); }
+.flow-think .think-text { margin: 6px 0 0; max-height: 320px; overflow: auto; white-space: pre-wrap; word-break: break-word; font-family: inherit; font-size: 12px; line-height: 1.5; opacity: .92; }
+.flow-think .think-btn { flex: 0 0 auto; }
+.flow-tools .flow-think { margin: 6px 0; }
 .flow-feed { margin: 6px 0; padding: 6px 8px; border: 1px dashed rgba(255,255,255,.18); border-radius: 8px; }
 .flow-feed.dragging { border-color: #5ac8fa; background: rgba(90,200,250,.08); }
 .flow-feed summary { cursor: pointer; font-size: 12px; opacity: .85; }

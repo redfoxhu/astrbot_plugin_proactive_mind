@@ -3,7 +3,7 @@
 让 AstrBot 的机器人**自己决定**要不要主动、什么时候再醒、醒了之后干什么、要不要说话。
 v0.5 起按 **对话 / 爱好 / 临时** 三类作业管理节奏，一轮决策只在**同一个上下文**里注入一次人格、一次流水。
 
-- 插件名：`astrbot_plugin_proactive_mind`　版本：`0.14.0`
+- 插件名：`astrbot_plugin_proactive_mind`　版本：`0.15.0`
 - 适配：AstrBot `>= 4.24.0, < 5`（4.29.4 实机验证）
 - 依赖：无第三方包
 
@@ -141,6 +141,14 @@ python -m compileall -q .
 ---
 
 ## 更新日志
+
+### 0.15.0
+
+- 「最近决策轨迹」同步显示平台流水里的 think 折叠块（默认折叠）；每条有 think 的消息（含工具轮占位消息，工具轮的 think 显示在工具组内）旁有「剥离数据库 / 还原数据库」按钮。
+- 新增 `core/think_store.py`（`plugin_data/<插件>/think_store.json`）：按“去掉 think 后的消息指纹 + 同指纹序号”存档 think 部件；在面板标记剥离后点「保存到平台流水」，DB 相应消息的 think 被移除，但面板里仍能展开查看；点「还原数据库」再保存可按原部件（含 encrypted 签名）放回。
+- 工具栏新增「剥离全部think」「还原全部think」「开启/取消自动剥离think」。
+- 自动剥离（配置 `mind.auto_strip_think`，默认关）：开启后，每轮主 Agent 完整结束（`on_agent_done`，所有工具轮结束后）由插件自动把本轮（最后一条 user 消息之后）的 assistant think 从平台 DB 剥离，并写入 think_store 存档；面板中这些消息仍显示可折叠 think，按钮状态为「还原数据库」。
+- 其他消息的文本 / 图片 / tool_calls / tool_call_id 不受 think 剥离影响。
 
 ### 0.14.0
 

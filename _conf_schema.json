@@ -685,6 +685,11 @@
         "type": "int",
         "description": "兜底记账等待秒数（10–1800，默认 120）：after_message_sent 超过这么久还没来才补记",
         "default": 120
+      },
+      "auto_strip_think": {
+        "type": "bool",
+        "description": "自动剥离 think：每轮完整结束后自动把本轮 think 从平台数据库剥离；插件面板仍可在「最近决策轨迹」折叠查看并还原",
+        "default": false
       }
     }
   },
