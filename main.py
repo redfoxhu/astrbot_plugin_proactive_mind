@@ -2201,7 +2201,7 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
             main_reply_text=main_reply_text,
             tool_steps=tool_steps,
         )
-        if kind in (jobs_mod.KIND_DIALOGUE, jobs_mod.KIND_HOBBY):
+        if not record_only and kind in (jobs_mod.KIND_DIALOGUE, jobs_mod.KIND_HOBBY):
             if self._resume_paused_rhythm(umo, by_kind=kind):
                 with contextlib.suppress(Exception):
                     await self.store.save()
