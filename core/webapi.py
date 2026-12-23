@@ -844,6 +844,23 @@ class PageApi:
             temps = jobs_mod.sort_temp(jobs)
 
             def job_view(data: dict[str, Any], kind: str) -> dict[str, Any]:
+                paused = data.get("paused") if isinstance(data.get("paused"), dict) else None
+                if paused:
+                    try:
+                        remaining = max(0, int(paused.get("remaining_seconds") or 0))
+                    except (TypeError, ValueError):
+                        remaining = 0
+                    return {
+                        "next_at": None,
+                        "human": "已暂停",
+                        "countdown": remaining,
+                        "cancelled": bool(data.get("cancelled")),
+                        "paused": True,
+                        "paused_by": str(paused.get("by") or ""),
+                        "paused_remaining": remaining,
+                        "paused_scheduled_at": paused.get("scheduled_at"),
+                        "paused_at": paused.get("paused_at"),
+                    }
                 when = timeutil.from_iso(data.get("next_at")) if data.get("next_at") else None
                 live = scheduler.next_run(umo, kind=kind)
                 if live is not None:
@@ -857,6 +874,7 @@ class PageApi:
                     "human": timeutil.human(when),
                     "countdown": None if when is None else max(0, int((when - now).total_seconds())),
                     "cancelled": bool(data.get("cancelled")),
+                    "paused": False,
                 }
 
             last_sent_at = timeutil.from_iso(session.get("last_sent_at"))

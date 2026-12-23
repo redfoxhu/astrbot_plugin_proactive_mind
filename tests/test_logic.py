@@ -3660,5 +3660,43 @@ class SdFreeVramTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("await free_vram()", body)
 
 
+class RhythmPauseTests(unittest.TestCase):
+    """对话/爱好节奏 10 分钟内互斥：暂停后触发的倒计时，结束后恢复。"""
+
+    def test_pause_remaining_seconds(self) -> None:
+        from datetime import datetime
+        from core.rhythm_pause import RHYTHM_PAUSE_GAP_SECONDS, pause_remaining_seconds
+        self.assertEqual(RHYTHM_PAUSE_GAP_SECONDS, 600)
+        fired = datetime(2026, 12, 23, 19, 20, 0)
+        other = datetime(2026, 12, 23, 19, 25, 0)
+        self.assertEqual(pause_remaining_seconds(fired, other, datetime(2026, 12, 23, 19, 20, 5)), 295)
+        # 相差正好 10 分钟：不暂停（要求小于 10 分钟）
+        self.assertIsNone(pause_remaining_seconds(fired, datetime(2026, 12, 23, 19, 30, 0), fired))
+        # 另一条更早 / 已过点：不暂停
+        self.assertIsNone(pause_remaining_seconds(fired, datetime(2026, 12, 23, 19, 15, 0), fired))
+        self.assertIsNone(pause_remaining_seconds(fired, other, datetime(2026, 12, 23, 19, 26, 0)))
+
+    def test_pause_resume_wiring(self) -> None:
+        main = (PLUGIN_ROOT / "main.py").read_text(encoding="utf-8")
+        self.assertIn("from .core.rhythm_pause import pause_remaining_seconds", main)
+        self.assertIn("def _pause_other_rhythm", main)
+        self.assertIn("def _resume_paused_rhythm", main)
+        self.assertIn("def _restore_paused_rhythms", main)
+        self.assertIn("self._pause_other_rhythm(umo, kind, scheduled_when or now_delivery)", main)
+        self.assertIn("self._resume_paused_rhythm(umo, by_kind=wake_kind)", main)
+        self.assertIn("self._resume_paused_rhythm(umo, by_kind=rec_kind)", main)
+        self.assertIn("await self._restore_paused_rhythms()", main)
+        decide = (PLUGIN_ROOT / "core" / "decide.py").read_text(encoding="utf-8")
+        self.assertIn('jobs["dialogue"]["paused"] = None', decide)
+        self.assertIn('jobs["hobby"]["paused"] = None', decide)
+        web = (PLUGIN_ROOT / "core" / "webapi.py").read_text(encoding="utf-8")
+        self.assertIn('"paused": True', web)
+        self.assertIn('"paused_remaining": remaining', web)
+        js = (PLUGIN_ROOT / "pages" / "mind" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("if (job.paused)", js)
+        self.assertIn("已暂停（等", js)
+        self.assertIn("var hasNext = !!job.next_at || !!job.paused;", js)
+
+
 if __name__ == "__main__":
     unittest.main()

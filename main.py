@@ -32,6 +32,7 @@ from .core import jobs as jobs_mod
 from .core import injected_memory
 from .core import links
 from .core import think_store
+from .core.rhythm_pause import pause_remaining_seconds
 from .core import timeutil, webapi
 from .core import toolbox
 from .core.decide import DecisionEngine
@@ -48,7 +49,7 @@ from .core.tools import (
 )
 
 PLUGIN_NAME = "astrbot_plugin_proactive_mind"
-PLUGIN_VERSION = "0.16.0"
+PLUGIN_VERSION = "0.17.0"
 
 _BV_RE = links.BV_RE
 
@@ -249,6 +250,7 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
                         self.log.info(
                             f"[proactive_mind] 已恢复 {len(actions)} 个作业: {actions}"
                         )
+                    await self._restore_paused_rhythms()
                     self._auto_start_hobby()
                     if self.settings.bili_auth_enable and not getattr(self, "_bili_auth_started", False):
                         self._bili_auth_started = True
@@ -901,9 +903,10 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
                 session["pending_reply"] = None
                 await self.store.save()
                 return
+            rec_kind = str(pending.get("kind") or kind)
             await self.engine.record_main_agent_reply(
                 umo,
-                kind=str(pending.get("kind") or kind),
+                kind=rec_kind,
                 text=str(pending.get("text") or ""),
                 marker=str(pending.get("marker") or ""),
                 note="回复被清空时的兜底记账",
@@ -912,6 +915,7 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
             )
             session["pending_reply"] = None
             session["wake_recorded_id"] = wake_id
+            self._resume_paused_rhythm(umo, by_kind=rec_kind)
             await self.store.save()
             self.log.info("[proactive_mind] 兜底记账完成（原消息未发出去）")
         except Exception as exc:  # pragma: no cover
@@ -1039,6 +1043,17 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
             self._schedule_auto_strip_think(
                 str(getattr(event, "unified_msg_origin", "") or ""), 1.2
             )
+        with contextlib.suppress(Exception):
+            wake_extra = event.get_extra(self.PMIND_WAKE_EXTRA)
+            umo_done = str(getattr(event, "unified_msg_origin", "") or "")
+            if isinstance(wake_extra, dict) and umo_done:
+                kind_done = str(wake_extra.get("kind") or "")
+                if kind_done in (jobs_mod.KIND_DIALOGUE, jobs_mod.KIND_HOBBY):
+                    # 保底：若这轮没有正常 after_message_sent 记账，过了宽限期也恢复暂停的节奏
+                    delay_done = float(max(5, int(self.settings.provisional_grace_seconds)))
+                    self._create_task(
+                        self._resume_paused_after_agent(umo_done, kind_done, delay_done)
+                    )
 
     @filter.on_decorating_result()
     async def strip_next_time_marker(self, event: AstrMessageEvent) -> None:
@@ -1262,6 +1277,7 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
                 if not await self.ensure_initialized():
                     return
                 wake_id = str(wake_extra.get("wake_id") or "")
+                wake_kind = str(wake_extra.get("kind") or jobs_mod.KIND_DIALOGUE)
                 session_now = self.store.session(umo)
                 # 只认"最近一次投递"：没有对应投递的 cron 发送（旧事件被管线重复处理）
                 # 一律不记账，否则会把下次时间改早。
@@ -1299,7 +1315,7 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
                             with contextlib.suppress(Exception):
                                 await self.engine.record_main_agent_reply(
                                     umo,
-                                    kind=str(wake_extra.get("kind") or jobs_mod.KIND_DIALOGUE),
+                                    kind=wake_kind,
                                     text=self._sent_text(event),
                                     marker=late_marker,
                                     temp_id=wake_extra.get("temp_id") or None,
@@ -1309,6 +1325,9 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
                                     ),
                                     steps=self._collect_tool_steps(event),
                                 )
+                        with contextlib.suppress(Exception):
+                            if self._resume_paused_rhythm(umo, by_kind=wake_kind):
+                                await self.store.save()
                         return
                     # 本轮没有新标记：把上上轮残留的话题清掉，别让旧话题继续冒充"下次要做的"
                     with contextlib.suppress(Exception):
@@ -1322,6 +1341,9 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
                                     "[proactive_mind] 本轮无标记，已清掉旧话题"
                                     f"（{umo}）"
                                 )
+                    with contextlib.suppress(Exception):
+                        if self._resume_paused_rhythm(umo, by_kind=wake_kind):
+                            await self.store.save()
                     self.log.info(
                         f"[proactive_mind] 跳过重复记账：本次投递 {delivery_stamp} 已记过"
                     )
@@ -1330,6 +1352,9 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
                     session_now["recorded_for_delivery"] = delivery_stamp
                 if wake_id and session_now.get("last_wake_id") == wake_id:
                     if session_now.get("last_wake_recorded"):
+                        with contextlib.suppress(Exception):
+                            if self._resume_paused_rhythm(umo, by_kind=wake_kind):
+                                await self.store.save()
                         self.log.info(
                             f"[proactive_mind] 跳过重复记账：wake_id={wake_id[:8]} 已记过"
                         )
@@ -1355,6 +1380,9 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
                     # 正常记账成功：清掉兜底暂存，避免 15 秒后重复记一次
                     session_now["pending_reply"] = None
                     session_now["wake_recorded_id"] = wake_id
+                    with contextlib.suppress(Exception):
+                        if self._resume_paused_rhythm(umo, by_kind=wake_kind):
+                            await self.store.save()
             return
         umo = str(getattr(event, "unified_msg_origin", "") or "")
         if not umo:
@@ -1457,6 +1485,12 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
             return
         window = int(self.settings.cancel_window_minutes) * 60   # 0 = 不限
         jobs = jobs_mod.ensure_jobs(session)
+        if isinstance(jobs["dialogue"].get("paused"), dict):
+            jobs["dialogue"]["paused"] = None
+            self.log.info(
+                "[proactive_mind] 收到用户消息，清掉暂停中的对话节奏倒计时（她这轮回复后会重排）"
+            )
+            return
         when = timeutil.from_iso(jobs["dialogue"].get("next_at"))
         if when is None:
             return
@@ -1474,6 +1508,150 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
             f"[proactive_mind] 收到用户消息，清掉 {int(delta)} 秒后的对话唤醒"
             f"（{timeutil.iso(when)}，窗口 {'不限' if window == 0 else str(window // 60) + ' 分钟'}）；她这轮回复后会重排"
         )
+
+    # ------------------------------------------------------------------
+    # 对话节奏 / 爱好节奏：10 分钟内互斥的倒计时暂停与恢复
+    # ------------------------------------------------------------------
+    def _pause_other_rhythm(self, umo: str, kind: str, fired_when: Any = None) -> bool:
+        """先触发的节奏开始执行时，暂停 10 分钟内更晚的另一条节奏。"""
+        if kind not in (jobs_mod.KIND_DIALOGUE, jobs_mod.KIND_HOBBY):
+            return False
+        session = self.store.session(umo)
+        jobs = jobs_mod.ensure_jobs(session)
+        other = (
+            jobs_mod.KIND_HOBBY
+            if kind == jobs_mod.KIND_DIALOGUE
+            else jobs_mod.KIND_DIALOGUE
+        )
+        other_job = jobs.get(other)
+        if not isinstance(other_job, dict):
+            return False
+        if other_job.get("cancelled") or isinstance(other_job.get("paused"), dict):
+            return False
+        other_when = timeutil.from_iso(other_job.get("next_at"))
+        if other_when is None:
+            other_when = self.scheduler.next_run(umo, kind=other)
+        if other_when is None:
+            return False
+        now = timeutil.now(self.scheduler.tz)
+        if isinstance(fired_when, str):
+            fired_when = timeutil.from_iso(fired_when)
+        if fired_when is None:
+            fired_when = now
+        remaining = pause_remaining_seconds(fired_when, other_when, now)
+        if remaining is None:
+            return False
+        self.scheduler.cancel(umo, kind=other)
+        other_job["next_at"] = None
+        other_job["paused"] = {
+            "by": kind,
+            "remaining_seconds": remaining,
+            "scheduled_at": timeutil.iso(other_when),
+            "paused_at": timeutil.iso(now),
+        }
+        if other == jobs_mod.KIND_DIALOGUE:
+            session["next_wake_at"] = None
+        self.log.info(
+            f"[proactive_mind] {jobs_mod.KIND_LABELS.get(other, other)}节奏倒计时暂停："
+            f"等{jobs_mod.KIND_LABELS.get(kind, kind)}轮执行完；剩余 {remaining} 秒"
+            f"（原定 {timeutil.iso(other_when)}）"
+        )
+        return True
+
+    def _resume_paused_rhythm(self, umo: str, *, by_kind: str | None = None) -> int:
+        """执行中的节奏结束后，把暂停的倒计时按剩余秒数继续跑。"""
+        session = self.store.session(umo)
+        jobs = jobs_mod.ensure_jobs(session)
+        now = timeutil.now(self.scheduler.tz)
+        resumed = 0
+        for kind in (jobs_mod.KIND_DIALOGUE, jobs_mod.KIND_HOBBY):
+            job = jobs.get(kind)
+            if not isinstance(job, dict):
+                continue
+            paused = job.get("paused")
+            if not isinstance(paused, dict):
+                continue
+            if by_kind is not None and str(paused.get("by") or "") != str(by_kind):
+                continue
+            if job.get("cancelled"):
+                job["paused"] = None
+                continue
+            if job.get("next_at"):
+                # 暂停期间已被标记 / 工具 / 手动重新排了时间：以新时间为准
+                job["paused"] = None
+                continue
+            try:
+                remaining = max(1, int(paused.get("remaining_seconds") or 0))
+            except (TypeError, ValueError):
+                remaining = 1
+            target = now + timedelta(seconds=remaining)
+            try:
+                actual = self.scheduler.set_wake(umo, target, kind=kind)
+            except Exception as exc:  # pragma: no cover
+                self.log.warning(
+                    f"[proactive_mind] 恢复暂停的节奏失败 {umo}/{kind}: {exc}"
+                )
+                continue
+            job["next_at"] = timeutil.iso(actual)
+            job["paused"] = None
+            if kind == jobs_mod.KIND_DIALOGUE:
+                session["next_wake_at"] = timeutil.iso(actual)
+            resumed += 1
+            self.log.info(
+                f"[proactive_mind] {jobs_mod.KIND_LABELS.get(kind, kind)}节奏倒计时恢复："
+                f"剩余 {remaining} 秒 → {timeutil.iso(actual)}"
+            )
+        return resumed
+
+    async def _resume_paused_after_agent(self, umo: str, kind: str, delay: float) -> None:
+        try:
+            await asyncio.sleep(max(1.0, float(delay)))
+        except asyncio.CancelledError:
+            raise
+        if self._resume_paused_rhythm(umo, by_kind=kind):
+            with contextlib.suppress(Exception):
+                await self.store.save()
+
+    async def _restore_paused_rhythms(self) -> None:
+        """插件重载/重启后，把之前暂停的倒计时按剩余秒数恢复。"""
+        now = timeutil.now(self.scheduler.tz)
+        changed = False
+        for umo, session in (self.store.all_sessions() or {}).items():
+            jobs = jobs_mod.ensure_jobs(session)
+            for kind in (jobs_mod.KIND_DIALOGUE, jobs_mod.KIND_HOBBY):
+                job = jobs.get(kind)
+                if not isinstance(job, dict) or not isinstance(job.get("paused"), dict):
+                    continue
+                paused = job["paused"]
+                if job.get("cancelled") or job.get("next_at"):
+                    job["paused"] = None
+                    changed = True
+                    continue
+                try:
+                    remaining = max(1, int(paused.get("remaining_seconds") or 0))
+                except (TypeError, ValueError):
+                    remaining = 1
+                target = now + timedelta(seconds=remaining)
+                try:
+                    actual = self.scheduler.set_wake(umo, target, kind=kind)
+                except Exception as exc:  # pragma: no cover
+                    self.log.warning(
+                        f"[proactive_mind] 重启后恢复暂停节奏失败 {umo}/{kind}: {exc}"
+                    )
+                    continue
+                job["next_at"] = timeutil.iso(actual)
+                job["paused"] = None
+                if kind == jobs_mod.KIND_DIALOGUE:
+                    session["next_wake_at"] = timeutil.iso(actual)
+                changed = True
+                self.log.info(
+                    f"[proactive_mind] 重启后恢复暂停的"
+                    f"{jobs_mod.KIND_LABELS.get(kind, kind)}节奏：剩余 {remaining} 秒"
+                    f" → {timeutil.iso(actual)}"
+                )
+        if changed:
+            with contextlib.suppress(Exception):
+                await self.store.save()
 
     @staticmethod
     def _brief_tool_args(args: Any) -> dict[str, str]:
@@ -1577,6 +1755,11 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
             return
         if not await self.ensure_initialized():
             return
+        fired_when = None
+        if kind in (jobs_mod.KIND_DIALOGUE, jobs_mod.KIND_HOBBY):
+            _session0 = self.store.session(umo)
+            _jobs0 = jobs_mod.ensure_jobs(_session0)
+            fired_when = timeutil.from_iso((_jobs0.get(kind) or {}).get("next_at"))
         # 对话 / 临时 / 爱好：可交给主 Agent 走完整管线（含工具循环、人格、记忆、正则）
         if kind in {jobs_mod.KIND_DIALOGUE, jobs_mod.KIND_TEMP, jobs_mod.KIND_HOBBY}:
             mode = {
@@ -1588,6 +1771,10 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
                 umo, kind, temp_id, force=force
             ):
                 return
+        if kind in (jobs_mod.KIND_DIALOGUE, jobs_mod.KIND_HOBBY):
+            if self._pause_other_rhythm(umo, kind, fired_when or timeutil.now(self.scheduler.tz)):
+                with contextlib.suppress(Exception):
+                    await self.store.save()
         trigger = {
             jobs_mod.KIND_HOBBY: "hobby_cron",
             jobs_mod.KIND_TEMP: "temp_cron",
@@ -1618,6 +1805,7 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
                 f"[proactive_mind] 宽限期 {grace}s 内没有回复，已补垫保底时间 "
                 f"{timeutil.human(padded)}"
             )
+        self._resume_paused_rhythm(umo, by_kind=jobs_mod.KIND_DIALOGUE)
         await self.store.save()
 
     async def _grace_hobby(self, umo: str, stamp: str) -> None:
@@ -1647,6 +1835,7 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
         session["hobby_pending_at"] = None
         trace["finished_at"] = timeutil.now_iso(self.scheduler.tz)
         self.store.add_trace(trace)
+        self._resume_paused_rhythm(umo, by_kind=jobs_mod.KIND_HOBBY)
         with contextlib.suppress(Exception):
             await self.store.save()
         self.log.info(
@@ -1769,6 +1958,7 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
                     break
         else:
             jobs[kind]["next_at"] = iso
+            jobs[kind]["paused"] = None
             if kind == jobs_mod.KIND_DIALOGUE:
                 session["next_wake_at"] = iso
         await self.store.save()
@@ -1785,6 +1975,9 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
             return True
         session = self.store.session(umo)
         jobs = jobs_mod.ensure_jobs(session)
+        scheduled_when = None
+        if kind in (jobs_mod.KIND_DIALOGUE, jobs_mod.KIND_HOBBY):
+            scheduled_when = timeutil.from_iso((jobs.get(kind) or {}).get("next_at"))
         topic = ""
         note = ""
         link_hint = ""
@@ -1847,6 +2040,7 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
             # 垫了就会变成一条独立 job，随机时间可能比她给的下次时间更早，造成"提前说话"。
             # 现在改成：到点即消费 → 记一个"等待回复"标记 → 由 grace 任务在真的没有回复时才补垫。
             jobs["dialogue"]["next_at"] = None
+            jobs["dialogue"]["paused"] = None
             session["next_wake_at"] = None
             session["wake_pending_at"] = timeutil.iso(now)
             if self.engine is not None and self.settings.provisional_enabled:
@@ -1859,6 +2053,7 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
             topic = str(jobs["hobby"].get("intent") or "").strip()
             link_hint = topic
             jobs["hobby"]["next_at"] = None
+            jobs["hobby"]["paused"] = None
             jobs["hobby"]["last_started_at"] = timeutil.now_iso(self.scheduler.tz)
             session["hobby_pending_at"] = timeutil.iso(now_delivery)
             session["next_wake_at"] = None
@@ -1960,6 +2155,8 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
         except Exception as exc:  # pragma: no cover
             self.log.error(f"[proactive_mind] 投递唤醒事件失败 {umo}/{kind}: {exc}")
             return False
+        if kind in (jobs_mod.KIND_DIALOGUE, jobs_mod.KIND_HOBBY):
+            self._pause_other_rhythm(umo, kind, scheduled_when or now_delivery)
         session["last_delivery_at"] = timeutil.iso(now_delivery)
         session["manual_wake_at"] = None
         # 立刻落盘：否则插件重载时 store.load() 会把这次投递记录回滚成旧值
@@ -2004,6 +2201,10 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
             main_reply_text=main_reply_text,
             tool_steps=tool_steps,
         )
+        if kind in (jobs_mod.KIND_DIALOGUE, jobs_mod.KIND_HOBBY):
+            if self._resume_paused_rhythm(umo, by_kind=kind):
+                with contextlib.suppress(Exception):
+                    await self.store.save()
         self._last_state_save = 0.0
         return trace
 
@@ -2027,6 +2228,8 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
             return {"ok": False, "error": "时间必须晚于现在"}
         session = self.store.session(umo)
         jobs = jobs_mod.ensure_jobs(session)
+        if kind in (jobs_mod.KIND_DIALOGUE, jobs_mod.KIND_HOBBY):
+            jobs[kind]["paused"] = None
         if kind == jobs_mod.KIND_DIALOGUE:
             jobs["dialogue"]["cancelled"] = False
             if intent:
@@ -2189,6 +2392,7 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
             self.log.error(f"[proactive_mind] 提前触发失败 {umo}/{kind}: {exc}")
             return {"ok": False, "error": f"排程失败：{exc}"}
         jobs[kind]["next_at"] = timeutil.iso(actual)
+        jobs[kind]["paused"] = None
         if kind == jobs_mod.KIND_DIALOGUE:
             session["next_wake_at"] = timeutil.iso(actual)
         session["manual_wake_at"] = timeutil.iso(timeutil.now(self.scheduler.tz))
@@ -2237,6 +2441,7 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
             self.log.error(f"[proactive_mind] 立即跑一次失败 {umo}/{kind}: {exc}")
             return {"ok": False, "error": str(exc), "text": f"error: 排程失败：{exc}"}
         jobs[kind]["next_at"] = timeutil.iso(actual)
+        jobs[kind]["paused"] = None
         if kind == jobs_mod.KIND_DIALOGUE:
             session["next_wake_at"] = timeutil.iso(actual)
         session["last_run_now_at"] = timeutil.iso(now)
@@ -2274,6 +2479,8 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
                 jobs["hobby"]["cancelled"] = True
             jobs["dialogue"]["next_at"] = None
             jobs["hobby"]["next_at"] = None
+            jobs["dialogue"]["paused"] = None
+            jobs["hobby"]["paused"] = None
             if once:
                 jobs["dialogue"]["topic"] = None
                 jobs["dialogue"]["topic_at"] = None
@@ -2292,6 +2499,7 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
             if not once:
                 jobs[kind]["cancelled"] = True
             jobs[kind]["next_at"] = None
+            jobs[kind]["paused"] = None
             if once:
                 # 只取消本次：话题一起清掉，免得视图里挂着过期话题
                 jobs[kind]["topic"] = None
@@ -2315,6 +2523,7 @@ class ProactiveMindPlugin(AggregateMixin, star.Star):
         session = self.store.session(umo)
         jobs = jobs_mod.ensure_jobs(session)
         jobs[kind]["cancelled"] = False
+        jobs[kind]["paused"] = None
         session["last_error"] = None
         trace = self.store.new_trace(umo, "resume", kind)
         trace["reason"] = "用户在面板重新启用了作业"

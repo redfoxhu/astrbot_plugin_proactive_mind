@@ -784,6 +784,7 @@ class DecisionEngine:
             if self._cap_blocked(session, replied=replied, count=count, bypass=bypass_limit):
                 self.scheduler.cancel(umo, kind=jobs_mod.KIND_DIALOGUE)
                 jobs["dialogue"]["next_at"] = None
+                jobs["dialogue"]["paused"] = None
                 session["next_wake_at"] = None
                 session["last_error"] = "consecutive_limit_reached"
                 trace["schedule_blocked"] = "consecutive_limit_reached"
@@ -795,6 +796,7 @@ class DecisionEngine:
             trace["errors"].append(f"schedule_failed: {exc}")
             return None
         jobs["dialogue"]["next_at"] = timeutil.iso(actual)
+        jobs["dialogue"]["paused"] = None
         jobs["dialogue"]["updated_at"] = timeutil.iso(now)
         # 真正排定了时间：清掉"保底"标记，否则面板会一直挂着"保底时间，等她回复后覆盖"
         jobs["dialogue"]["provisional"] = False
@@ -860,6 +862,7 @@ class DecisionEngine:
                         self.log.warning(f"[proactive_mind] 对话时间覆盖失败 {umo}: {exc}")
                     else:
                         dialogue["next_at"] = timeutil.iso(actual)
+                        dialogue["paused"] = None
                         dialogue["time_from"] = "hobby_marker"
                         if session is not None:
                             session["next_wake_at"] = timeutil.iso(actual)
@@ -877,6 +880,7 @@ class DecisionEngine:
                         self.log.warning(f"[proactive_mind] 对话时间提前失败 {umo}: {exc}")
                     else:
                         dialogue["next_at"] = timeutil.iso(actual)
+                        dialogue["paused"] = None
                         dialogue["time_from"] = "hobby_marker"
                         if session is not None:
                             session["next_wake_at"] = timeutil.iso(actual)
@@ -939,6 +943,7 @@ class DecisionEngine:
             if self._cap_blocked(session, replied=replied, count=count, bypass=bypass_limit):
                 self.scheduler.cancel(umo, kind=jobs_mod.KIND_HOBBY)
                 jobs["hobby"]["next_at"] = None
+                jobs["hobby"]["paused"] = None
                 session["last_error"] = "consecutive_limit_reached"
                 trace["schedule_blocked"] = "consecutive_limit_reached"
                 return None
@@ -949,6 +954,7 @@ class DecisionEngine:
             trace["errors"].append(f"schedule_failed: {exc}")
             return None
         jobs["hobby"]["next_at"] = timeutil.iso(actual)
+        jobs["hobby"]["paused"] = None
         jobs["hobby"]["intent"] = (intent or "")[:600] or jobs["hobby"].get("intent")
         jobs["hobby"]["intent_at"] = timeutil.iso(now)
         if intent:

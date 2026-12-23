@@ -110,6 +110,14 @@
 
   function jobBadge(job, label) {
     if (!job) return "";
+    if (job.paused) {
+      var by = job.paused_by === "hobby" ? "爱好轮" : job.paused_by === "dialogue" ? "对话轮" : (job.paused_by || "另一条节奏");
+      var rem = Number(job.paused_remaining != null ? job.paused_remaining : job.countdown) || 0;
+      return (
+        '<span class="badge warn">' + esc(label) + "：已暂停（等" + esc(by) +
+        "执行完，剩余 " + esc(humanCountdown(rem)) + "）</span>"
+      );
+    }
     // 没有下次时间：不显示绿色节奏行（取消本次 / 已终止都静默）
     if (!job.next_at) return "";
     var target = Date.parse(job.next_at);   // 服务端给的是带时区 ISO
@@ -194,7 +202,7 @@
 
   function renderJobBlock(session, kind, title, extraHtml) {
     var job = session[kind] || {};
-    var hasNext = !!job.next_at;
+    var hasNext = !!job.next_at || !!job.paused;
     // 对话：取消本次 / 终止节奏 两个按钮并存；没有下次时间时前一个变「重新启动」
     // 爱好：只留一个「取消节奏」，没有下次时间时变「重新启动」
     var cancelHtml = "";
