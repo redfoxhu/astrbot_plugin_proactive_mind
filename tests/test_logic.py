@@ -3611,5 +3611,54 @@ class TraceDropSyncTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("if (target) target.traces.push(st.trace);", js)
 
 
+class SdFreeVramTests(unittest.IsolatedAsyncioTestCase):
+    """生图结束后自动清空显存（unload-checkpoint）。"""
+
+    async def test_free_vram_unloads_when_idle(self) -> None:
+        from core import sd_tools as S
+        calls = []
+
+        async def fake_get(path, timeout=30):
+            return True, {"progress": 0.0, "state": {"job_count": 0, "job": ""}}
+
+        async def fake_post(path, payload=None, timeout=900):
+            calls.append(path)
+            return True, {}
+
+        orig_get, orig_post = S._get, S._post
+        S._get, S._post = fake_get, fake_post
+        try:
+            self.assertTrue(await S.free_vram())
+        finally:
+            S._get, S._post = orig_get, orig_post
+        self.assertEqual(calls, ["/sdapi/v1/unload-checkpoint"])
+
+    async def test_free_vram_skips_when_busy(self) -> None:
+        from core import sd_tools as S
+        calls = []
+
+        async def fake_get(path, timeout=30):
+            return True, {"progress": 0.5, "state": {"job_count": 1, "job": "txt2img"}}
+
+        async def fake_post(path, payload=None, timeout=900):
+            calls.append(path)
+            return True, {}
+
+        orig_get, orig_post = S._get, S._post
+        S._get, S._post = fake_get, fake_post
+        try:
+            self.assertFalse(await S.free_vram())
+        finally:
+            S._get, S._post = orig_get, orig_post
+        self.assertEqual(calls, [])
+
+    def test_generate_calls_free_vram_after_post(self) -> None:
+        src = (PLUGIN_ROOT / "core" / "sd_tools.py").read_text(encoding="utf-8")
+        self.assertIn("async def free_vram", src)
+        self.assertIn('"/sdapi/v1/unload-checkpoint"', src)
+        body = src.split('ok, data = await _post("/sdapi/v1/txt2img", payload)', 1)[1].split("if not ok:", 1)[0]
+        self.assertIn("await free_vram()", body)
+
+
 if __name__ == "__main__":
     unittest.main()

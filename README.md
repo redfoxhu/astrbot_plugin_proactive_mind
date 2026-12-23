@@ -3,7 +3,7 @@
 让 AstrBot 的机器人**自己决定**要不要主动、什么时候再醒、醒了之后干什么、要不要说话。
 v0.5 起按 **对话 / 爱好 / 临时** 三类作业管理节奏，一轮决策只在**同一个上下文**里注入一次人格、一次流水。
 
-- 插件名：`astrbot_plugin_proactive_mind`　版本：`0.15.3`
+- 插件名：`astrbot_plugin_proactive_mind`　版本：`0.16.0`
 - 适配：AstrBot `>= 4.24.0, < 5`（4.29.4 实机验证）
 - 依赖：无第三方包
 
@@ -141,6 +141,12 @@ python -m compileall -q .
 ---
 
 ## 更新日志
+
+### 0.16.0
+
+- `sd_generate` 每次出图请求返回后（成功或 HTTP 失败）自动清空显存：插件调用 WebUI 的 `POST /sdapi/v1/unload-checkpoint`（内部 `send_model_to_cpu` + `torch_gc`：模型权重退回 CPU、清理 CUDA 缓存/IPC）。
+- 清理前会查 `/sdapi/v1/progress`，若 WebUI 还有排队或正在跑的生成任务则跳过，避免打断页面/其他来源的并发生成。
+- 当前 `--medvram-sdxl` 下 next 生图会自动把权重按需搬回 GPU；实测 unload 后 512×512 4 步 21s、832×1216 30 步 61s 均正常、显存回落到 ~115–145 MiB。
 
 ### 0.15.3
 

@@ -164,6 +164,31 @@ async def _get(path: str, timeout: int = 30):
         return False, f"{type(exc).__name__}: {exc}"
 
 
+async def free_vram() -> bool:
+    """生图结束后清空显存：把模型权重退回 CPU 并释放 CUDA 缓存。
+
+    使用 WebUI 自带的 ``/sdapi/v1/unload-checkpoint``（内部 send_model_to_cpu + torch_gc）。
+    先看 ``/sdapi/v1/progress``：WebUI 还有排队/在跑的任务就跳过，避免打断页面上的并发生成。
+    当前启动参数是 ``--medvram-sdxl``（lowvram 生效），下一次生图时 WebUI 会按需把权重搬回 GPU。
+    """
+    ok, prog = await _get("/sdapi/v1/progress", timeout=10)
+    if not ok or not isinstance(prog, dict):
+        return False
+    state = prog.get("state") or {}
+    with contextlib.suppress(Exception):
+        if int(state.get("job_count") or 0) > 0:
+            return False
+    with contextlib.suppress(Exception):
+        if str(state.get("job") or "").strip():
+            return False
+    ok2, data2 = await _post("/sdapi/v1/unload-checkpoint", {}, timeout=60)
+    if ok2:
+        logger.info("[proactive_mind] 生图后已清空显存（unload-checkpoint + torch_gc）")
+        return True
+    logger.debug(f"[proactive_mind] 生图后清空显存失败：{data2}")
+    return False
+
+
 @dataclass
 class SdCheckTool(FunctionTool[AstrAgentContext]):
     """看生图服务状态。"""
@@ -306,6 +331,9 @@ class SdGenerateTool(FunctionTool[AstrAgentContext]):
                 }
             )
             raise
+        # 生图结束后自动清显存（成功 / HTTP 报错都尝试；取消时不阻塞清理）
+        with contextlib.suppress(Exception):
+            await free_vram()
         if not ok:
             record_attempt({**base_entry, "ok": False, "error": str(data)[:300]})
             return f"error: 出图失败：{data}"
